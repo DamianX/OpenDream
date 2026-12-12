@@ -227,7 +227,10 @@ public class DreamList : DreamObject, IDreamList {
                 _elements[keyInteger - 1] = value;
             }
         } else {
-            if (!ContainsKey(key)) {
+            // Look at the last element before searching. "L += key; L[key] = value" is a common way to fill a list,
+            // and searching from the front for the key just appended makes filling the list quadratic.
+            var count = _elements.Count;
+            if ((count == 0 || !_elements[count - 1].Equals(key)) && !ContainsKey(key)) {
                 _elements.Add(key);
                 key.IncRef();
             }
