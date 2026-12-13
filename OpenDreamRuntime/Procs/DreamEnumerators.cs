@@ -88,19 +88,11 @@ internal struct ListSnapshot {
 
         switch (list) {
             case DreamAssocList assocList: {
-                var pairs = assocList.GetPairs();
+                int length = assocList.GetLength();
 
-                snapshot.Count = pairs.Count;
-                snapshot.Values = Pool.Rent(pairs.Count);
-                snapshot.AssocValues = Pool.Rent(pairs.Count);
-
-                int i = 0;
-                foreach (var pair in pairs) {
-                    snapshot.Values[i] = pair.Key;
-                    snapshot.AssocValues[i] = pair.Value;
-                    i++;
-                }
-
+                snapshot.Values = Pool.Rent(length);
+                snapshot.AssocValues = Pool.Rent(length);
+                snapshot.Count = assocList.CopyTo(snapshot.Values, snapshot.AssocValues);
                 break;
             }
             case DreamList dreamList:

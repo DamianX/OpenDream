@@ -276,6 +276,14 @@ public struct DreamValue : IDisposable, IEquatable<DreamValue> {
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public readonly bool RefEqualsObject(DreamObject obj) => Type == DreamValueType.DreamObject && ReferenceEquals(_refValue, obj);
 
+    /// <summary>
+    /// The object this value holds, even if it has been deleted. Null if the value is null or isn't an object.<br/>
+    /// For code that has to treat a value the same way before and after its object is deleted.
+    /// Anything else should use <see cref="TryGetValueAsDreamObject(out DreamObject?)"/>, which reads a deleted object as null.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public readonly DreamObject? GetObjectEvenIfDeleted() => Type == DreamValueType.DreamObject ? Unsafe.As<DreamObject>(_refValue) : null;
+
     public DreamObject? MustGetValueAsDreamObject() {
         if (Type != DreamValueType.DreamObject) {
             ThrowInvalidCastDreamObject();
