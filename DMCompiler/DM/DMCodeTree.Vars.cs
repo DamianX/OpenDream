@@ -110,6 +110,9 @@ internal partial class DMCodeTree {
             if (!compiler.DMObjectTree.TryGetDMObject(owner, out var dmObject))
                 return false;
 
+            if (!IsStatic && varDef.Location.InDMStandard)
+                compiler.DMCodeTree._builtinVars.Add((dmObject.Path, VarName));
+
             if (CheckCantDefine(compiler, dmObject)) {
                 _defined = true;
                 return true;
@@ -136,6 +139,8 @@ internal partial class DMCodeTree {
 
             dmObject.AddGlobalVariable(global, globalId);
             _defined = true;
+            if (!varDef.Location.InDMStandard)
+                compiler.DMCodeTree._userVars.Add((dmObject, VarName, varDef.Location));
 
             if (value.TryAsConstant(compiler, out var constant)) {
                 global.Value = constant;
@@ -163,6 +168,8 @@ internal partial class DMCodeTree {
             var variable = new DMVariable(varDef.Type, VarName, false, varDef.IsConst, varDef.IsFinal, varDef.IsTmp, varDef.ValType);
             dmObject.AddVariable(variable);
             _defined = true;
+            if (!varDef.Location.InDMStandard)
+                compiler.DMCodeTree._userVars.Add((dmObject, VarName, varDef.Location));
 
             return TrySetVariableValue(compiler, dmObject, variable, value, false);
         }

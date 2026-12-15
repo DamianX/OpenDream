@@ -80,6 +80,16 @@ internal partial class DMCodeTree {
     private readonly Dictionary<DreamPath, DreamPath> _parentTypes = new();
     private readonly Dictionary<DreamPath, ProcNode> _newProcs = new();
     private readonly List<(DMObject Owner, DMProc Proc)> _earlyOverrides = new();
+
+    /// <summary>The instance vars DMStandard declares, by the type it declares them on</summary>
+    private readonly HashSet<(DreamPath Owner, string Name)> _builtinVars = new();
+
+    /// <summary>
+    /// The vars user code defines, static or not. User code is defined before DMStandard, so one that redefines a built-in
+    /// var isn't seen as a duplicate when it's defined: <see cref="DefineEverything"/> checks them against
+    /// <see cref="_builtinVars"/> at the end, once every type's parent is known.
+    /// </summary>
+    private readonly List<(DMObject Owner, string Name, Location Location)> _userVars = new();
     private ObjectNode _root;
     private ObjectNode? _dmStandardRoot;
     private int _currentPass;
@@ -135,6 +145,18 @@ internal partial class DMCodeTree {
         }
 
         _earlyOverrides.Clear();
+
+        // A user var can't have the name of a built-in var of its type, as in BYOND
+        foreach (var (owner, name, location) in _userVars) {
+            for (var type = owner; type != null; type = type.Parent) {
+                if (!_builtinVars.Contains((type.Path, name)))
+                    continue;
+
+                _compiler.Emit(WarningCode.InvalidVarDefinition, location,
+                    $"Cannot redefine built-in var \"{name}\" of {type.Path}");
+                break;
+            }
+        }
 
         // If there exists vars that didn't successfully compile, emit their errors
         foreach (var node in _waitingNodes) {
