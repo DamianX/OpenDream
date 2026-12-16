@@ -1087,7 +1087,7 @@ Not created: err: bad loc
 | `name` | ✓ | ✓ |  | ✗ built-in |  | ✓ | text:<varies> | ✓ | yes |
 | `params` | ✓ | ✓ |  | ✗ built-in |  | ✗ bad variable | list:0 | ✓ | yes |
 | `port` | ✓ | ✗ const |  | ✗ built-in |  | ✗ bad variable | num:<varies> | ✗ Cannot write to world.port. | yes |
-| `process` | ✓ | ✗ const |  | ✗ built-in |  | ✗ bad variable | num:25348 | ✗ undefined variable world/var/process | no |
+| `process` | ✓ | ✗ const |  | ✗ built-in |  | ✗ bad variable | num:22404 | ✗ undefined variable world/var/process | no |
 | `reachable` | ✓ | ✗ const |  | ✗ built-in |  | ✗ not at compile time | num:0 | ✗ Cannot write to world.reachable. | yes |
 | `realtime` | ✓ | ✗ const |  | ✗ built-in |  | ✗ bad variable | num:<varies> | ✗ Cannot write to world.realtime. | yes |
 | `sleep_offline` | ✓ | ✓ |  | ✗ built-in |  | ✗ expected 1 or 0 | num:1 | ✓ | yes |

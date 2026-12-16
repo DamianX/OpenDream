@@ -21,8 +21,10 @@ Usage:
   probe.py byond --out byond.json [--byond-bin DIR]
   probe.py opendream --out od.json [--od-bin DIR]
   probe.py compare byond.json od.json [--report report.md]
+  probe.py check byond.json od.json [--allow allowed.txt] [--report report.md]
 
-`byond` and `opendream` write the full result; `compare` lists every probe whose outcome differs.
+`byond` and `opendream` write the full result; `compare` lists every probe whose outcome differs. `check` fails
+if OpenDream differs from BYOND anywhere allowed.txt doesn't explain, or if a line of it no longer applies.
 """
 
 import argparse
@@ -79,6 +81,12 @@ FILTER_TYPES = ["alpha", "angular_blur", "bloom", "blur", "color", "displace", "
                 "motion_blur", "outline", "radial_blur", "rays", "ripple", "wave"]
 
 COMPILE_OPS = ["read", "write", "redefine_sub", "redefine_own", "override_sub", "override_own"]
+
+# Values tried in an override (`v = <value>` on a subtype), to learn which ones BYOND accepts. Op "set=<label>".
+OVERRIDE_VALUES = {
+    "0": "0", "1": "1", "2": "2", "-1": "-1", "0.5": "0.5", "101": "101", "255": "255", "256": "256",
+    "100000": "100000", "text": "\"a\"", "path": "/datum", "list": "list()", "icon": "'probe.dmi'",
+}
 RUNTIME_OPS = ["in_vars", "rt_read", "rt_write"]
 
 
@@ -178,7 +186,19 @@ def compile_sources(path, names):
             main.add(("override_sub", name), f"{path}/zz_o{i}", f"\t{name} = null")
         own_def.add(("redefine_own", name), path, f"\tvar/{name}")
         own_override.add(("override_own", name), path, f"\t{name} = null")
-    return {f"{t}": main, f"{t}__own_def": own_def, f"{t}__own_override": own_override}
+    sources = {f"{t}": main, f"{t}__own_def": own_def, f"{t}__own_override": own_override}
+    if is_world:
+        # /world has no subtypes, so each value overrides the vars of /world itself, in a file of its own
+        for k, (label, value) in enumerate(OVERRIDE_VALUES.items()):
+            src = sources[f"{t}__values{k}"] = Source()
+            for name in names:
+                src.add((f"set={label}", name), path, f"\t{name} = {value}")
+    else:
+        src = sources[f"{t}__values"] = Source()
+        for i, name in enumerate(names):
+            for k, (label, value) in enumerate(OVERRIDE_VALUES.items()):
+                src.add((f"set={label}", name), f"{path}/zz_v{i}_{k}", f"\t{name} = {value}")
+    return sources
 
 
 BYOND_ERROR = re.compile(r"^.*?\.dme:(\d+):error: (.*)$")
@@ -251,6 +271,17 @@ class OpenDream(Engine):
                         "--cvar", "status.enabled=false"], cwd=workdir, capture_output=True, timeout=1200)
 
 
+# A 1x1 transparent PNG, for the 'icon' override value
+PROBE_ICON = bytes.fromhex("89504e470d0a1a0a0000000d4948445200000001000000010806000000"
+                           "1f15c4890000000d49444154789c6360000002000001e221bc330000000049454e44ae426082")
+
+
+def write_probe_icon(workdir):
+    icon = workdir / "probe.dmi"
+    if not icon.exists():
+        icon.write_bytes(PROBE_ICON)
+
+
 def run_compile_probes(engine, names, workdir):
     """{type: {name: {op: "ok" | "err: message"}}}"""
     result = {}
@@ -259,6 +290,7 @@ def run_compile_probes(engine, names, workdir):
         for stem, src in compile_sources(path, names).items():
             dme = workdir / f"{stem}.dme"
             src.write(dme)
+            write_probe_icon(workdir)
             output, _ = engine.compile(dme)
             errors = {}
             for line, message in parse_errors(output, engine.name):
@@ -487,6 +519,11 @@ def main():
     c.add_argument("byond")
     c.add_argument("opendream")
     c.add_argument("--report")
+    k = sub.add_parser("check")
+    k.add_argument("byond")
+    k.add_argument("opendream")
+    k.add_argument("--allow", default=str(Path(__file__).with_name("allowed.txt")))
+    k.add_argument("--report")
     args = parser.parse_args()
 
     if args.cmd == "byond":
@@ -500,6 +537,8 @@ def main():
         write_result(result, args.out)
     elif args.cmd == "compare":
         compare.main(args.byond, args.opendream, args.report)
+    elif args.cmd == "check":
+        sys.exit(0 if compare.check(args.byond, args.opendream, args.allow, args.report) else 1)
 
 
 if __name__ == "__main__":

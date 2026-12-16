@@ -13,12 +13,15 @@ follow the buckets of what needs fixing:
   4. opendream     the var doesn't exist anywhere in BYOND: it's OpenDream's own
 """
 
+import fnmatch
 import json
+import os
 import re
 import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
+VALUE_LABELS = ["0", "1", "2", "-1", "0.5", "101", "255", "256", "100000", "text", "path", "list", "icon"]
 COMPILE_OPS = ["read", "write", "redefine_sub", "redefine_own", "override_sub", "override_own"]
 OP_SHORT = {"read": "R", "write": "W", "redefine_sub": "Ds", "redefine_own": "Do", "override_sub": "Os",
             "override_own": "Oo"}
@@ -49,10 +52,18 @@ def compile_type(key):
     return key.split("{")[0]
 
 
+# The probe's own subtype names, numbered per var and value: zz_d3, zz_v12_4
+GENERATED_NAME = re.compile(r"\bzz_([a-z])\d+(?:_\d+)?\b")
+
+
 def _template(row, name):
     """row with the var's name in its messages replaced by {v}, so rows of different vars can be equal"""
     pattern = re.compile(rf"(?<![\w{{]){re.escape(name)}(?!\w)")
     return {op: pattern.sub("{v}", v) if isinstance(v, str) else v for op, v in row.items()}
+
+
+def _unnumber(row):
+    return {op: GENERATED_NAME.sub(r"zz_\1", v) if isinstance(v, str) else v for op, v in row.items()}
 
 
 def _fill(row, name):
@@ -65,6 +76,7 @@ def compact(result):
     for section in ("compile", "runtime"):
         packed = {}
         for key, rows in result[section].items():
+            rows = {n: _unnumber(r) if isinstance(r, dict) else r for n, r in rows.items()}
             templated = {n: _template(r, n) for n, r in rows.items() if isinstance(r, dict) and not n.startswith("*")}
             counts = Counter(json.dumps(r, sort_keys=True) for r in templated.values())
             default = json.loads(counts.most_common(1)[0][0]) if counts else {}
@@ -179,6 +191,20 @@ def main(byond_path, od_path, report_path=None):
                 existence.append((ctype, name, signature(brow), signature(orow)))
                 break
 
+    # Which override values each var takes, where the type has the var in BYOND
+    value_sets = []
+    for ctype, rows in b["compile"].items():
+        for name in names:
+            brow, orow = rows[name], o["compile"][ctype][name]
+            if not ok(brow.get("read")) and not ok(brow.get("override_sub")):
+                continue
+            set_ops = sorted(op for op in brow if op.startswith("set="))
+            b_ok = [op[4:] for op in set_ops if ok(brow[op])]
+            o_ok = [op[4:] for op in set_ops if ok(orow.get(op))]
+            if b_ok != o_ok:
+                errors = sorted({brow[op].split(": ")[-1] for op in set_ops if not ok(brow[op])})
+                value_sets.append((ctype, name, " ".join(b_ok) or "-", " ".join(o_ok) or "-", "; ".join(errors)))
+
     b_vars_ok = {k: isinstance(d.get("*vars"), list) for k, d in b["runtime"].items()}
     for key, bdata in b["runtime"].items():
         odata = o["runtime"].get(key) or {}
@@ -210,7 +236,7 @@ def main(byond_path, od_path, report_path=None):
             elif runtime_exists(brow) and brow["rt_read"] != orow["rt_read"]:
                 values.append((key, name, brow["rt_read"], orow["rt_read"]))
 
-    result = {"general": general, "per_var": per_var, "existence": existence, "runtime_only": runtime_only,
+    result = {"general": general, "per_var": per_var, "value_sets": value_sets, "existence": existence, "runtime_only": runtime_only,
               "opendream": opendream, "runtime": runtime, "values": values, "types": types}
     report = render(b, o, result)
     if report_path:
@@ -218,6 +244,50 @@ def main(byond_path, od_path, report_path=None):
     else:
         sys.stdout.write(report)
     return result
+
+
+def differences(r):
+    """Every difference in a compare() result, one line each, as the allowlist names them"""
+    lines = []
+    for rule, by_type in r["general"].items():
+        lines += [f"{rule} {t} {n}" for t, names in by_type.items() for n in names]
+    for rule, by_var in r["per_var"].items():
+        lines += [f"{rule} {t} {n}" for n, types in by_var.items() for t in types]
+    lines += [f"declaration {t} {n}" for t, n, *_ in r["existence"]]
+    lines += [f"values {t} {n}" for t, n, *_ in r["value_sets"]]
+    lines += [f"runtime_only {t} {n}" for t, n, *_ in r["runtime_only"]]
+    lines += [f"runtime {k} {n} {what.replace(' ', '_')}" for k, n, diffs in r["runtime"] for what in diffs]
+    lines += [f"opendream {t} {n}" for t, n, *_ in r["opendream"]]
+    lines += [f"type {k}" for k, *_ in r["types"]]
+    lines += [f"default {k} {n}" for k, n, *_ in r["values"]]
+    return sorted(set(lines))
+
+
+def load_allowlist(path):
+    """`pattern  # reason` lines; the pattern may use * and ?, and every pattern needs a reason"""
+    patterns = []
+    for number, line in enumerate(Path(path).read_text(encoding="utf-8").splitlines(), 1):
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        pattern, _, reason = line.partition("#")
+        if not reason.strip():
+            raise SystemExit(f"{path}:{number}: no reason given for {pattern.strip()!r}")
+        patterns.append(" ".join(pattern.split()))
+    return patterns
+
+
+def check(byond_path, od_path, allow_path, report_path=None):
+    """Fails on any difference the allowlist doesn't name, and on allowlist lines that match nothing"""
+    diffs = differences(main(byond_path, od_path, report_path or os.devnull))
+    patterns = load_allowlist(allow_path)
+    unlisted = [d for d in diffs if not any(fnmatch.fnmatchcase(d, p) for p in patterns)]
+    stale = [p for p in patterns if not any(fnmatch.fnmatchcase(d, p) for d in diffs)]
+    for d in unlisted:
+        print(f"new difference from BYOND: {d}")
+    for p in stale:
+        print(f"allowlist line matches nothing, remove it: {p}")
+    print(f"{len(diffs)} differences, {len(diffs) - len(unlisted)} allowed; {len(unlisted)} new, {len(stale)} stale")
+    return not unlisted and not stale
 
 
 def cell(text):
@@ -264,6 +334,10 @@ def render(b, o, r):
         by_var = r["per_var"][rule]
         out.extend([f"### {description} ({len(by_var)} vars)", ""])
         table(["var", "types"], [(n, ", ".join(sorted(ts))) for n, ts in sorted(by_var.items())])
+
+    out.extend([f"### Override values each var takes ({len(r['value_sets'])})", "",
+                "Values tried: " + ", ".join(f"`{v}`" for v in VALUE_LABELS) + ".", ""])
+    table(["type", "var", "BYOND takes", "OpenDream takes", "BYOND's errors"], sorted(r["value_sets"]))
 
     out.extend([f"## 2. Runtime-only: BYOND's runtime and compiler disagree ({len(r['runtime_only'])})", "",
                 "OpenDream's compiler follows BYOND's runtime here.", ""])
