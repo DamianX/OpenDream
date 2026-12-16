@@ -11,6 +11,7 @@ DMStandard), it generates small DM projects, builds and runs them, and records w
 | **W** | `X.v = null` | |
 | **Ds** / **Do** | `var/v` | on a subtype / on the type itself |
 | **Os** / **Oo** | `v = null` | override, on a subtype / on the type itself |
+| set=*value* | `v = value` | override with each of `0 1 2 -1 0.5 101 255 256 100000 "text" /path list() 'icon.png'` |
 | read | `X:v` | runtime, on a new instance, with a short description of the value |
 | write | `X:v = X:v` | |
 | in `vars` | `"v" in X.vars` | |
@@ -24,6 +25,7 @@ connected client), `/world`, `/list`, `/alist`, `/callee`, `/vector`, `/pixloc`.
 
 - `byond-516.1689.json`: BYOND 516.1689's results. Each type's most common row is stored once as `*default`, with
   `{v}` for the var's name in its messages; `compare.load()` expands it.
+- `allowed.txt`: where OpenDream may still differ from BYOND, and why.
 - `byond-516.1689.md`: the same results as a table per type, for reading.
 - `probe.py`: runs the probes. `compare.py`: compares two results. `table.py`: renders a result as tables.
 
@@ -45,6 +47,16 @@ python Tools/BuiltinVarProbe/probe.py compare Tools/BuiltinVarProbe/byond-516.16
 
 `--keep` keeps the generated DM projects (their folder is printed).
 
+CI runs `check` after the tests. It prints each difference as one line, like `runtime /area loc in_vars`, and fails if
+one isn't matched by a line of `allowed.txt`, or if a line there no longer matches anything:
+
+```
+python Tools/BuiltinVarProbe/probe.py check Tools/BuiltinVarProbe/byond-516.1689.json od.json
+```
+
+When OpenDream changes on purpose to match BYOND, delete the line from `allowed.txt`. When it can't match yet, add a
+line with the reason.
+
 ## The report
 
 `compare` first counts the differences that come from a general compiler rule rather than from one var, like
@@ -61,8 +73,9 @@ It also lists types created or listed differently, and default values that diffe
 
 ## Limits
 
-- Overrides assign `null`, so many vars fail Os/Oo in BYOND because it checks the value ("bad number", "expected 1 or
-  0"), not because they can't be overridden.
+- Os/Oo assign `null`, so many vars fail them in BYOND because it checks the value ("bad number", "expected 1 or 0"),
+  not because they can't be overridden. The set=*value* probes show which values each var takes; the compiler's
+  rules in `DMCompiler/DM/BuiltinVarValues.cs` come from them and from probing the bounds more finely.
 - A runtime write assigns back the value just read, so it shows whether the var can be written, not which values it
   takes.
 - Values that depend on the machine or the moment (`world.address`, `world.realtime`, a savefile's name...) are
