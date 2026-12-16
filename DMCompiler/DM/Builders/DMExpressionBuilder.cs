@@ -479,6 +479,15 @@ internal class DMExpressionBuilder(ExpressionContext ctx, DMExpressionBuilder.Sc
                 throw new ArgumentException($"Invalid expression {expression}", nameof(expression));
         }
 
+        // Procs can't assign to some built-in vars, which BYOND calls constant values
+        var assignedTo = result switch {
+            AssignmentBinaryOp binaryOp => binaryOp.Target,
+            AssignmentUnaryOp unaryOp => unaryOp.Target,
+            _ => null
+        };
+        if (assignedTo is LValue { ReadOnlyVarName: { } readOnlyVar } && !expression.Location.InDMStandard)
+            Compiler.Emit(WarningCode.ReadOnlyBuiltinVar, expression.Location, $"{readOnlyVar}: cannot change constant value");
+
         if (_encounteredUnknownReference != null) {
             return _encounteredUnknownReference;
         } else {
@@ -1104,7 +1113,8 @@ internal class DMExpressionBuilder(ExpressionContext ctx, DMExpressionBuilder.Sc
                     operation = new Dereference.FieldOperation {
                         Safe = fieldOperation.Safe,
                         Identifier = fieldOperation.Identifier,
-                        Path = property?.Type
+                        Path = property?.Type,
+                        ReadOnly = property?.ValType.IsReadOnly ?? false
                     };
 
                     prevPath = property?.Type;
