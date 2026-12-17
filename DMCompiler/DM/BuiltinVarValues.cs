@@ -136,6 +136,8 @@ internal static partial class BuiltinVarValues {
                 return new(Kind.Resource);
             case ConstantTypeReference typeReference:
                 return new(Kind.Path, Type: typeReference.Value);
+            // Qualified like Expressions.String above
+            // ReSharper disable once RedundantNameQualifier
             case Expressions.List list:
                 return new(Kind.List, Count: list.Count);
             case AList list:
@@ -168,6 +170,8 @@ internal static partial class BuiltinVarValues {
         return value => {
             if (value.Kind != Kind.Num)
                 return "bad number";
+            // Exact on purpose: whether it's a whole number
+            // ReSharper disable once CompareOfFloatsByEqualityOperator
             if (integer && value.Num != MathF.Floor(value.Num))
                 return "not an integer";
             if (value.Num < min || value.Num > max)
@@ -182,6 +186,8 @@ internal static partial class BuiltinVarValues {
     private static string? AppearanceFlags(Value value) {
         if (value.Kind != Kind.Num)
             return "bad number";
+        // Exact on purpose: whether it's a whole number
+        // ReSharper disable once CompareOfFloatsByEqualityOperator
         if (value.Num != MathF.Floor(value.Num))
             return "not an integer";
         if (value.Num < 0 || ((int)value.Num & ~(0xFFFF | OpenDreamAppearanceFlags)) != 0)
