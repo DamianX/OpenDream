@@ -1114,7 +1114,7 @@ internal class DMExpressionBuilder(ExpressionContext ctx, DMExpressionBuilder.Sc
                         Safe = fieldOperation.Safe,
                         Identifier = fieldOperation.Identifier,
                         Path = property?.Type,
-                        ReadOnly = property?.ValType.IsReadOnly ?? false
+                        ReadOnly = property?.ValType.IsReadOnly ?? IsSearchedVarReadOnly(prevPath, field)
                     };
 
                     prevPath = property?.Type;
@@ -1399,6 +1399,15 @@ internal class DMExpressionBuilder(ExpressionContext ctx, DMExpressionBuilder.Sc
     /// <summary>
     /// <see cref="UnknownReference"/> but with a common message
     /// </summary>
+    /// <summary>Whether <c>X:field</c> is read-only, as BYOND decides it: by X's type if it has the var, else by every type</summary>
+    private bool IsSearchedVarReadOnly(DreamPath? path, string field) {
+        if (path is { } knownPath && ObjectTree.TryGetDMObject(knownPath, out var dmObject) &&
+            dmObject.GetVariable(field) is { } variable)
+            return variable.ValType.IsReadOnly;
+
+        return ObjectTree.IsReadOnlyEverywhere(field);
+    }
+
     private UnknownReference UnknownIdentifier(Location location, string identifier) =>
         UnknownReference(location, $"Unknown identifier \"{identifier}\"");
 }
