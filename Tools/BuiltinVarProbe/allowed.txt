@@ -1,6 +1,7 @@
 # Where OpenDream may differ from byond-516.1689.json, and why. `probe.py check` fails on any other difference,
 # and on a line here that no longer matches one: delete a line once OpenDream matches BYOND there.
 # A line is a pattern (* and ? match anything) and, after #, the reason. The patterns are the lines `check` prints.
+# A pattern starting with ~ may match nothing: the difference depends on the machine the probe runs on.
 
 # Not implemented
 savefile_entries /savefile *                    # OpenDream's savefiles don't read or write X:entry as X["entry"]
@@ -30,7 +31,8 @@ default * appearance                            # The probe can't compare appear
 type /atom                                      # BYOND has no map in the probe world, so new /atom has no loc to go to
 default /world byond_build                      # The BYOND build OpenDream reports
 default /world process                          # A process id
-default /world reachable                        # Depends on the network
+~default /world reachable                       # Depends on the network
+~default /world timezone                        # The machine's timezone
 default /world sleep_offline                    # Depends on how the server was started
 default /world view                             # BYOND reads 0 in the probe world; OpenDream gives the documented default, 5
 default /world visibility                       # Depends on how the server was started

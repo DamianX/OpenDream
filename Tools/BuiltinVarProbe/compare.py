@@ -264,7 +264,10 @@ def differences(r):
 
 
 def load_allowlist(path):
-    """`pattern  # reason` lines; the pattern may use * and ?, and every pattern needs a reason"""
+    """
+    `pattern  # reason` lines; the pattern may use * and ?, and every pattern needs a reason. A pattern starting
+    with ~ may match nothing, for a difference that depends on the machine. Returns (pattern, optional) pairs.
+    """
     patterns = []
     for number, line in enumerate(Path(path).read_text(encoding="utf-8").splitlines(), 1):
         if not line.strip() or line.lstrip().startswith("#"):
@@ -272,7 +275,9 @@ def load_allowlist(path):
         pattern, _, reason = line.partition("#")
         if not reason.strip():
             raise SystemExit(f"{path}:{number}: no reason given for {pattern.strip()!r}")
-        patterns.append(" ".join(pattern.split()))
+        pattern = " ".join(pattern.split())
+        optional = pattern.startswith("~")
+        patterns.append((pattern.lstrip("~ "), optional))
     return patterns
 
 
@@ -280,8 +285,8 @@ def check(byond_path, od_path, allow_path, report_path=None):
     """Fails on any difference the allowlist doesn't name, and on allowlist lines that match nothing"""
     diffs = differences(main(byond_path, od_path, report_path or os.devnull))
     patterns = load_allowlist(allow_path)
-    unlisted = [d for d in diffs if not any(fnmatch.fnmatchcase(d, p) for p in patterns)]
-    stale = [p for p in patterns if not any(fnmatch.fnmatchcase(d, p) for d in diffs)]
+    unlisted = [d for d in diffs if not any(fnmatch.fnmatchcase(d, p) for p, _ in patterns)]
+    stale = [p for p, optional in patterns if not optional and not any(fnmatch.fnmatchcase(d, p) for d in diffs)]
     for d in unlisted:
         print(f"new difference from BYOND: {d}")
     for p in stale:

@@ -55,7 +55,8 @@ python Tools/BuiltinVarProbe/probe.py check Tools/BuiltinVarProbe/byond-516.1689
 ```
 
 When OpenDream changes on purpose to match BYOND, delete the line from `allowed.txt`. When it can't match yet, add a
-line with the reason.
+line with the reason. Start the line with `~` when the difference depends on the machine (its timezone, its network):
+then it isn't reported when it doesn't occur.
 
 ## The report
 
