@@ -78,6 +78,9 @@ internal sealed partial class DreamReplaySystem : EntitySystem {
     // What the free camera sees in the dark: everything within view
     private const int FreeCameraSeeInDark = 100;
 
+    // How many states to wait before looking for plane masters for the free camera again
+    private const int ReferenceSearchInterval = 30;
+
     private static readonly float[] Speeds = [0.25f, 0.5f, 1f, 2f, 4f, 8f];
 
     private ISawmill _sawmill = default!;
@@ -97,6 +100,7 @@ internal sealed partial class DreamReplaySystem : EntitySystem {
     private NetEntity _followedMob; // The shown player's mob, whose sight they see with
     private EntityUid? _followedEntity; // An entity the free camera follows
     private NetUserId? _referencePlayer; // Whose plane masters the free camera uses, since vgstation13 draws with them
+    private int _referenceSearchIndex; // When a player with plane masters was last looked for
     private bool _perspectiveDirty = true;
     private int _appliedIndex = -1;
     private int _eventCursor; // How many of the shown player's events have been applied
@@ -477,8 +481,11 @@ internal sealed partial class DreamReplaySystem : EntitySystem {
         _playback.Playing = !_playback.Playing;
     }
 
+    /// <summary>
+    /// Plays the replay this many times as fast
+    /// </summary>
     public void SetSpeed(float speed) {
-        _timing.TimeScale = speed;
+        _timing.TimeScale = 1 / speed; // RobustToolbox's is how many times as slow
     }
 
     public static IReadOnlyList<float> SpeedOptions => Speeds;
@@ -488,10 +495,14 @@ internal sealed partial class DreamReplaySystem : EntitySystem {
     private void UpdateTimeline(int index) {
         if (_perspectiveDirty || index < _appliedIndex) {
             Rebuild(index);
+            RebuildChat(index);
         } else if (index > _appliedIndex) {
             ApplyEvents(index);
             ShowOutputs(index);
         }
+
+        if (UpdateReferencePlayer(index))
+            Rebuild(index); // Not the chat, which is the same whoever the free camera's plane masters are from
 
         _appliedIndex = index;
         _perspectiveDirty = false;
@@ -504,15 +515,68 @@ internal sealed partial class DreamReplaySystem : EntitySystem {
         if (_followedPlayer != null)
             return _followedPlayer;
 
-        // The free camera takes its plane masters from the first player there is
-        if (_referencePlayer == null || !_playerEvents.ContainsKey(_referencePlayer.Value))
-            _referencePlayer = _playerEvents.Keys.Cast<NetUserId?>().FirstOrDefault();
-
         return _referencePlayer;
     }
 
     /// <summary>
-    /// Works out the shown player's screen, images and client info, and the chat, at this index from the timelines
+    /// Finds another player for the free camera to take its plane masters from if the current one has none, as before
+    /// they join the round or once the game has deleted them. Without any, only the lighting may be seen.
+    /// </summary>
+    /// <returns>Whether there's another player</returns>
+    private bool UpdateReferencePlayer(int index) {
+        if (_followedPlayer != null || _screen.Any(IsPlaneMaster))
+            return false;
+
+        // This goes through all that was on anyone's screen, so not every frame
+        if (!_perspectiveDirty && Math.Abs(index - _referenceSearchIndex) < ReferenceSearchInterval)
+            return false;
+
+        _referenceSearchIndex = index;
+        foreach (var (user, events) in _playerEvents) {
+            if (user == _referencePlayer || !ScreenAt(events, index).Any(IsPlaneMaster))
+                continue;
+
+            _referencePlayer = user;
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// What was on a player's screen at this index
+    /// </summary>
+    private static HashSet<NetEntity> ScreenAt(List<(int Index, object Message)> events, int index) {
+        var screen = new HashSet<NetEntity>();
+        foreach (var (eventIndex, message) in events) {
+            if (eventIndex > index)
+                break;
+
+            switch (message) {
+                case ReplayClientResetMessage:
+                    screen.Clear();
+                    break;
+                case ReplayClientEventMessage { Event: AddScreenObjectEvent add }:
+                    screen.Add(add.ScreenObject);
+                    break;
+                case ReplayClientEventMessage { Event: RemoveScreenObjectEvent remove }:
+                    screen.Remove(remove.ScreenObject);
+                    break;
+            }
+        }
+
+        return screen;
+    }
+
+    private bool IsPlaneMaster(NetEntity netEntity) {
+        return TryGetEntity(netEntity, out var entity) &&
+               TryComp<DMISpriteComponent>(entity, out var sprite) &&
+               sprite.Icon.Appearance is { } appearance &&
+               (appearance.AppearanceFlags & AppearanceFlags.PlaneMaster) != 0;
+    }
+
+    /// <summary>
+    /// Works out the shown player's screen, images and client info at this index from the timelines
     /// </summary>
     private void Rebuild(int index) {
         _screen.Clear();
@@ -570,7 +634,6 @@ internal sealed partial class DreamReplaySystem : EntitySystem {
         }
 
         ApplyClientInfo(_followedPlayer != null ? clientInfo : null);
-        RebuildChat(index);
         _dirtyTileVisibility = true;
     }
 
@@ -641,12 +704,8 @@ internal sealed partial class DreamReplaySystem : EntitySystem {
             if (!TryGetEntity(netEntity, out var entity))
                 continue;
 
-            if (_followedPlayer == null) {
-                if (!TryComp<DMISpriteComponent>(entity, out var sprite) ||
-                    sprite.Icon.Appearance is not { } appearance ||
-                    (appearance.AppearanceFlags & AppearanceFlags.PlaneMaster) == 0)
-                    continue;
-            }
+            if (_followedPlayer == null && !IsPlaneMaster(netEntity))
+                continue;
 
             screenObjects.Add(entity.Value);
         }
@@ -878,8 +937,8 @@ internal sealed partial class DreamReplaySystem : EntitySystem {
         if (move != Vector2.Zero) {
             var speed = CameraSpeed * (_inputManager.IsKeyDown(Keyboard.Key.Shift) ? CameraFastMultiplier : 1f);
 
-            // Real time, so the camera's speed doesn't change with the replay's
-            position += move.Normalized() * speed * frameTime / Math.Max(_timing.TimeScale, 0.01f);
+            // Frames are in real time, so the camera's speed doesn't change with the replay's
+            position += move.Normalized() * speed * frameTime;
         }
 
         // Stay over the map, or the overlay has no grid to draw
