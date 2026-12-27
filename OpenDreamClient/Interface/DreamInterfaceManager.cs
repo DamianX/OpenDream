@@ -486,7 +486,8 @@ internal sealed partial class DreamInterfaceManager : IDreamInterfaceManager {
                     break;
                 }
 
-                Output(args[1], args[2]);
+                // After the split, as a value can have a space in it
+                Output(args[1], HandleEmbeddedWinget(null, args[2], out _));
                 break;
             }
 

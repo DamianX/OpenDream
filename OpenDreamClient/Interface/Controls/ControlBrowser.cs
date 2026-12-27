@@ -1,8 +1,10 @@
 ﻿using System.IO;
+using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using System.Text;
 using System.Web;
 using OpenDreamShared.Interface.Descriptors;
+using OpenDreamShared.Interface.DMF;
 using OpenDreamClient.Resources;
 using OpenDreamShared.Network.Messages;
 using Robust.Client.Graphics;
@@ -74,6 +76,16 @@ internal sealed partial class ControlBrowser : InterfaceControl {
         base.UpdateElementDescriptor();
 
         _panel.PanelOverride = new StyleBoxFlat(Color.White); // Always white background
+    }
+
+    public override bool TryGetProperty(string property, [NotNullWhen(true)] out IDMFProperty? value) {
+        switch (property) {
+            case "focus":
+                value = new DMFPropertyBool(_webView.HasKeyboardFocus() && _webView.Root?.Window is { IsFocused: true });
+                return true;
+            default:
+                return base.TryGetProperty(property, out value);
+        }
     }
 
     public override void Output(string value, string? jsFunction) {
