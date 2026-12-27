@@ -35,7 +35,9 @@ public sealed class AnyMacroTests : ContentUnitTest {
                                 """;
 
     private readonly List<string> _commands = new();
+#pragma warning disable NUnit1032 // Disposing controls is obsolete
     private LineEdit _textBox = default!;
+#pragma warning restore NUnit1032
 
     protected override void OverrideIoC() {
         base.OverrideIoC();
@@ -65,11 +67,6 @@ public sealed class AnyMacroTests : ContentUnitTest {
         window.SetupGet(mock => mock.ContentScale).Returns(Vector2.One);
         _textBox = new LineEdit();
         IoCManager.Resolve<IUserInterfaceManager>().CreateWindowRoot(window.Object).AddChild(_textBox);
-    }
-
-    [OneTimeTearDown]
-    public void DisposeTextBox() {
-        _textBox.Dispose();
     }
 
     [SetUp]
