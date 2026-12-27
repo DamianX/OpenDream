@@ -49,6 +49,13 @@ public sealed class InterfaceFocusTests : ContentIntegrationTest {
         		type = LABEL
         		size = 200x20
         		text = "two words"
+        	elem "self"
+        		type = LABEL
+        		size = 200x20
+        		text = "[[self.text]]"
+        	elem "map2"
+        		type = MAP
+        		size = 100x100
         	elem "output"
         		type = OUTPUT
         		size = 200x200
@@ -80,10 +87,24 @@ public sealed class InterfaceFocusTests : ContentIntegrationTest {
         });
     }
 
-    // The JSON that CM-SS13's say macros send
+    [Test]
+    public async Task OnlyTheVisibleMainMapHasFocus() {
+        await OnInterface(true, (interfaceManager, _) => {
+            Assert.That(interfaceManager.WinGet("map", "focus", forceSnowflake: true), Is.EqualTo("true"));
+            Assert.That(interfaceManager.WinGet("map2", "focus", forceSnowflake: true), Is.EqualTo("false"));
+
+            interfaceManager.WinSet("map", "is-visible=false");
+            Assert.That(interfaceManager.WinGet("map", "focus", forceSnowflake: true), Is.EqualTo("false"));
+        });
+    }
+
+    // Like the JSON that CM-SS13's say macros send
     [TestCase("{\"mapfocus\":[[map.focus]],\"lobbyfocus\":[[browser1.focus]]}", "{\"mapfocus\":1,\"lobbyfocus\":0}")]
     [TestCase("[[label.size]]", "200x20")]
     [TestCase("a[[label.text]]b", "atwo wordsb")] // Not another argument
+    [TestCase("a b", "a b")]
+    [TestCase("[[label.text as params]]", "two+words")]
+    [TestCase("x[[self.text]][[map.focus]]", "x[[self.text]]1")] // What was filled in isn't looked up
     [TestCase("[1]", "[1]")]
     [TestCase("[[map.focus", "[[map.focus")]
     public async Task OutputFillsInEmbeddedWingets(string value, string expected) {

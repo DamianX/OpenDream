@@ -480,13 +480,12 @@ internal sealed partial class DreamInterfaceManager : IDreamInterfaceManager {
                 break;
 
             case not null when fullCommand.StartsWith(".output"): {
-                string[] args = fullCommand.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                string[] args = fullCommand.Split(' ', 3, StringSplitOptions.RemoveEmptyEntries); // The value can have spaces in it
                 if (args.Length != 3) {
                     _sawmill.Error($".output command was executed with {args.Length - 1} args instead of 2");
                     break;
                 }
 
-                // After the split, as a value can have a space in it
                 Output(args[1], HandleEmbeddedWinget(null, args[2], out _));
                 break;
             }
@@ -631,7 +630,7 @@ internal sealed partial class DreamInterfaceManager : IDreamInterfaceManager {
             string innerResult = WinGet(innerControlId, inner);
             hadWinget = true;
             result = result.Substring(0, startPos) + innerResult + result.Substring(endPos+2);
-            startPos = result.IndexOf("[[", StringComparison.Ordinal);
+            startPos = result.IndexOf("[[", startPos + innerResult.Length, StringComparison.Ordinal); // What was filled in stays as it is
         }
 
         return result;

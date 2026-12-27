@@ -132,8 +132,9 @@ public sealed partial class ControlMap(ControlDescriptor controlDescriptor, Cont
 
                 value = new DMFPropertyVec2(mousePos);
                 return true;
-            case "focus": // The map gets the keys that no other control takes
-                value = new DMFPropertyBool(UIElement.Root?.Window is { IsFocused: true } &&
+            case "focus": // The main map gets the keys that no other control takes
+                value = new DMFPropertyBool(InterfaceManager.DefaultMap == this && UIElement.VisibleInTree &&
+                                            UIElement.Root?.Window is { IsFocused: true } &&
                                             IoCManager.Resolve<IUserInterfaceManager>().KeyboardFocused == null);
                 return true;
             default:
