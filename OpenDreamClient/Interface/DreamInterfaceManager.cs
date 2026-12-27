@@ -638,6 +638,10 @@ internal sealed partial class DreamInterfaceManager : IDreamInterfaceManager {
 
     public void WinSet(string? controlId, string winsetParams) {
         // The server runs these through list2params first
+        // Without a control, the DMF parser is what reads the quotes
+        if (!string.IsNullOrEmpty(controlId))
+            winsetParams = ParamsHelpers.EncodeQuotedValues(winsetParams);
+
         var winsets = ParamsHelpers.EnumerateParams2List(winsetParams);
 
         if (string.IsNullOrEmpty(controlId)) {

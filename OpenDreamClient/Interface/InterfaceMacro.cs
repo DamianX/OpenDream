@@ -49,7 +49,7 @@ public sealed class InterfaceMacroSet : InterfaceElement {
     }
 }
 
-internal struct ParsedKeybind {
+public struct ParsedKeybind {
     public bool Up;
     public bool Rep;
     public bool Shift;
@@ -263,7 +263,8 @@ internal struct ParsedKeybind {
         ParsedKeybind parsed = new ParsedKeybind();
 
         bool foundKey = false;
-        string[] parts = keybind.ToUpperInvariant().Split('+');
+        // A + that isn't quoted in a winset() is a space by now. BYOND reads both.
+        string[] parts = keybind.ToUpperInvariant().Split(['+', ' '], StringSplitOptions.RemoveEmptyEntries);
         foreach (string part in parts) {
             string key = UpperKeyToByond(part);
             switch (key) {
