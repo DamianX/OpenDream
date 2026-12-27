@@ -348,6 +348,7 @@ public sealed class InterfaceMacro : InterfaceElement {
 
     private bool _wasTyped; // Whether a text box got the last press of a +UP macro's key
     private readonly HashSet<Key> _typedKeys = new(); // The same for ANY+UP: every key whose last press a text box got
+    private InputLineEdit? _inputIgnoringKey; // The one that the last key doesn't type in, as an ANY macro ran
 
     public InterfaceMacro(string contextName, MacroDescriptor descriptor, IEntitySystemManager entitySystemManager, IInputManager inputManager, IInputCmdContext inputContext, IUserInterfaceManager uiManager) : base(descriptor) {
         _entitySystemManager = entitySystemManager;
@@ -399,8 +400,12 @@ public sealed class InterfaceMacro : InterfaceElement {
     /// Ctrl and Alt do while the control is empty, and with the map focused, which a waiting control stands for.
     /// </summary>
     internal bool WorksIn(InputLineEdit input) {
-        return WorksWhileTyping ||
-               (Binding != null && (input.IsWaiting || input.Text.Length == 0) && !ParsedKeybind.IsCharacter(Binding.BaseKey));
+        return WorksWhileTyping || (Binding != null && IsFreeIn(input, Binding.BaseKey));
+    }
+
+    /// <summary>Whether a key has nothing to do in an INPUT control as long as that's empty or only waits for typing</summary>
+    private static bool IsFreeIn(InputLineEdit input, Key key) {
+        return (input.IsWaiting || input.Text.Length == 0) && !ParsedKeybind.IsCharacter(key);
     }
 
     public override void Shutdown() {
@@ -412,10 +417,14 @@ public sealed class InterfaceMacro : InterfaceElement {
             return;
 
         if (type == KeyEventType.Down) {
+            _inputIgnoringKey?.StopIgnoringHeldKey();
+            _inputIgnoringKey = null;
+
             // don't trigger  macros if we're typing somewhere
             // Ideally this would be way more robust and would instead go through the RT keybind pipeline, most importantly passing through control.KeyBindDown.
             // However, currently it all seems to be internal, protected or protected internal so no luck.
-            bool typed = GoesToTextBox(!ParsedKeybind.Types(args.Key, false, false));
+            bool typed = GoesToTextBox(!ParsedKeybind.Types(args.Key, false, false) ||
+                                       (_uiManager.KeyboardFocused is InputLineEdit focused && IsFreeIn(focused, args.Key)));
 
             if (_isRelease) {
                 // A release goes where its press went, as a prompt may open or close in between
@@ -440,6 +449,15 @@ public sealed class InterfaceMacro : InterfaceElement {
         string? keyName = ParsedKeybind.KeyToKeyName(args.Key);
         if (keyName == null)
             return;
+
+        // These aren't bound to anything, so the text box doesn't see that a macro runs instead of typing.
+        // On Windows, the numpad types a character by its code once Alt is let go.
+        if (!_isRelease && _uiManager.KeyboardFocused is InputLineEdit input &&
+            (args.Key == Keyboard.Key.Space || (args.Alt && args.Key is >= Keyboard.Key.NumpadNum0 and <= Keyboard.Key.NumpadNum9))) {
+            input.IgnoreHeldKey();
+            _inputIgnoringKey = input;
+        }
+
         string command = Command.Replace("[[*]]", keyName);
         InterfaceManager.RunCommand(command);
         // args.Handle() omitted on purpose, in BYOND both the "specific" keybind and the ANY keybind are triggered

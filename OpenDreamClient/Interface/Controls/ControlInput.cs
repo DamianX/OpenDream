@@ -198,6 +198,13 @@ internal sealed partial class InputLineEdit : LineEdit {
         _ignoredText = null;
     }
 
+    /// <summary>
+    /// Call when another key is pressed, if nothing is bound to that one. Otherwise this happens once it's let go.
+    /// </summary>
+    public void StopIgnoringHeldKey() {
+        _ignoresHeldKey = false;
+    }
+
     protected override void TextEntered(GUITextEnteredEventArgs args) {
         if (_ignoresHeldKey) {
             _ignoredText ??= args.Text;
