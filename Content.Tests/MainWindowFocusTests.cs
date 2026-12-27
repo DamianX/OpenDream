@@ -21,7 +21,7 @@ namespace Content.Tests;
 
 /// <summary>
 /// Closing one of the game's windows gives the focus to the main window, never to another program's.
-/// So does the focus=true of a control in the main window.
+/// The focus=true of a control gives it to that control's window.
 /// </summary>
 [TestFixture]
 public sealed class MainWindowFocusTests : ContentUnitTest {
@@ -266,6 +266,58 @@ public sealed class MainWindowFocusTests : ContentUnitTest {
             uiManager.ReleaseKeyboardFocus();
             ChangeFocus(mainWindow.Object, true);
             uiManager.DestroyWindowRoot(mainWindow.Object);
+            SetField(typeof(MainWindowFocus), focus, "_clyde", realClyde);
+        }
+    }
+
+    /// <summary>
+    /// A control in any other window brings that one to the front, unless Windows is about to or nobody can see it
+    /// </summary>
+    [TestCase("main window", new[] { "hide popup", "show popup" })]
+    [TestCase("popup", new string[0])]
+    [TestCase("other program", new string[0])]
+    [TestCase("popup is being shown", new string[0])]
+    [TestCase("popup is hidden", new string[0])]
+    public void ControlThatGetsTheFocusBringsItsPopupForward(string front, string[] steps) {
+        var focus = IoCManager.Resolve<MainWindowFocus>();
+        var uiManager = IoCManager.Resolve<IUserInterfaceManager>();
+        var realClyde = IoCManager.Resolve<IClyde>();
+        var isWindows = focus.IsWindows;
+        var mainWindow = CreateMock("main").Object;
+        var popupMock = CreateMock("popup");
+        popupMock.SetupGet(mock => mock.IsFocused).Returns(front == "popup");
+        var popup = popupMock.Object;
+        mainWindow.IsVisible = true;
+        _isFocused = front is not ("popup" or "other program");
+
+        var clyde = new Mock<IClyde>();
+        clyde.SetupGet(mock => mock.AllWindows).Returns([mainWindow, popup]);
+        clyde.SetupGet(mock => mock.MainWindow).Returns(mainWindow);
+        SetField(typeof(MainWindowFocus), focus, "_clyde", clyde.Object);
+        var root = uiManager.CreateWindowRoot(popup);
+
+        try {
+            focus.IsWindows = true;
+            var textBox = new LineEdit();
+            root.AddChild(textBox);
+            if (front != "popup is hidden")
+                focus.Show(popup);
+            if (front != "popup is being shown")
+                ChangeFocus(mainWindow, true);
+            _steps.Clear();
+
+            focus.GiveKeyboard(textBox, textBox);
+            Assert.That(_steps, Is.EqualTo(steps));
+            Assert.That(uiManager.KeyboardFocused, Is.EqualTo(front == "popup" ? textBox : null));
+
+            uiManager.ReleaseKeyboardFocus();
+            ChangeFocus(popup, true);
+            Assert.That(uiManager.KeyboardFocused, Is.EqualTo(front is "popup" or "popup is hidden" ? null : textBox));
+        } finally {
+            focus.IsWindows = isWindows;
+            uiManager.ReleaseKeyboardFocus();
+            ChangeFocus(mainWindow, true);
+            uiManager.DestroyWindowRoot(popup);
             SetField(typeof(MainWindowFocus), focus, "_clyde", realClyde);
         }
     }

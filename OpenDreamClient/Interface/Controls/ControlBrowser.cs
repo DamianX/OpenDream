@@ -164,9 +164,7 @@ internal sealed partial class ControlBrowser : InterfaceControl {
     public override void SetProperty(string property, string value, bool manualWinset = false) {
         switch (property) {
             case "focus":
-                // A window of its own can't be brought to the front, but its page gets the keys once the player does that
-                var window = _webView.Root?.Window;
-                if (!_isShutDown && new DMFPropertyBool(value).Value && window != null && (window == _clyde.MainWindow || window.IsFocused)) {
+                if (!_isShutDown && new DMFPropertyBool(value).Value) {
                     _mainWindowFocus.GiveKeyboard(_webView, _webView);
                     AskForTextInput();
                 }

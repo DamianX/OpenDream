@@ -109,24 +109,20 @@ public sealed class BrowserKeyboardTests : ContentUnitTest {
     }
 
     /// <summary>
-    /// A winset with focus=true. A page in the back would take the keys from the window in front, which it can't cover.
+    /// A winset with focus=true. Behind another window, the page gets the keyboard once its own has come to the front.
     /// </summary>
-    [TestCase(true, false, true)]
-    [TestCase(false, false, false)]
-    [TestCase(false, true, true)]
-    public void PageGetsTheKeyboardWhenTheGameSaysSo(bool isInFront, bool isMainWindow, bool getsIt) {
+    [Test]
+    public void PageGetsTheKeyboardWhenTheGameSaysSo([Values] bool isInFront) {
         _isInFront = isInFront;
-        if (isMainWindow) {
-            var clyde = new Mock<IClyde>();
-            clyde.SetupGet(mock => mock.MainWindow).Returns(_window);
-            typeof(ControlBrowser).GetField("_clyde", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(_browser, clyde.Object);
-        }
 
         _browser.SetProperty("focus", "false");
         Assert.That(PageHasKeyboard, Is.False);
 
         _browser.SetProperty("focus", "true");
-        Assert.That(PageHasKeyboard, Is.EqualTo(getsIt));
+        Assert.That(PageHasKeyboard, Is.EqualTo(isInFront));
+
+        ChangeFocus(true);
+        Assert.That(PageHasKeyboard, Is.True);
     }
 
     [Test]
@@ -230,6 +226,7 @@ public sealed class BrowserKeyboardTests : ContentUnitTest {
         window.SetupGet(mock => mock.RenderTarget.Size).Returns(new Vector2i(640, 480));
         window.SetupGet(mock => mock.ContentScale).Returns(Vector2.One);
         window.SetupGet(mock => mock.IsFocused).Returns(() => _isInFront);
+        window.SetupGet(mock => mock.IsVisible).Returns(true);
         window.Setup(mock => mock.TextInputStart()).Callback(() => _takesText = true);
         window.Setup(mock => mock.TextInputStop()).Callback(() => _takesText = false);
         element.UIElement.Orphan();

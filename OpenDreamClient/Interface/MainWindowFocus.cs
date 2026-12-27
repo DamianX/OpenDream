@@ -6,7 +6,7 @@ using Robust.Client.UserInterface.Controls;
 namespace OpenDreamClient.Interface;
 
 /// <summary>
-/// Gives the focus to the main window when another of the game's windows closes, or when the game asks for it.
+/// Gives the focus to the main window when another of the game's windows closes, and to any of them when the game asks for it.
 /// </summary>
 /// <remarks>
 /// When the window in front closes, Windows goes back to the one that had the focus before it, but remembers only one.
@@ -35,8 +35,11 @@ internal sealed partial class MainWindowFocus {
     /// <summary>The control that gets the keyboard back once its window has the focus</summary>
     private Control? _typing;
 
-    /// <summary>Whether the macros get the keys once the main window has the focus, whatever had the keyboard there before</summary>
-    private bool _macrosGetKeys;
+    /// <summary>The window where the macros get the keys once it has the focus, whatever had the keyboard there before</summary>
+    private IClydeWindow? _macrosGetKeysIn;
+
+    /// <summary>The last window that was shown, until one has the focus. Windows brings it to the front by itself.</summary>
+    private IClydeWindow? _beingShown;
 
     private bool _mainHasFocus = true; // As far as the engine has told
 
@@ -61,6 +64,17 @@ internal sealed partial class MainWindowFocus {
     }
 
     /// <summary>
+    /// Shows a window, which gives it the focus
+    /// </summary>
+    public void Show(IClydeWindow window) {
+        if (window.IsVisible)
+            return;
+
+        _beingShown = window;
+        window.IsVisible = true;
+    }
+
+    /// <summary>
     /// Hides a window, and gives the main window the focus if the hidden one had it
     /// </summary>
     public void Hide(IClydeWindow window) {
@@ -70,14 +84,20 @@ internal sealed partial class MainWindowFocus {
     }
 
     /// <summary>
-    /// Does what a control's focus=true does: it gets the keyboard, and the main window the focus if the control is in
-    /// there. As in BYOND, that's so with a popup or a prompt in front, but not with another program.
+    /// Does what a control's focus=true does: it gets the keyboard, and its window the focus. As in BYOND, that's so with
+    /// another of the game's windows in front, but not with another program. BYOND also gives the keys to a control in a
+    /// hidden window, where nobody can see what they do. This leaves them where they are.
     /// </summary>
     /// <param name="control">The control</param>
     /// <param name="typing">What in it gets the keyboard, or null if the keys go to the macros</param>
     public void GiveKeyboard(Control control, Control? typing) {
+        var window = control.Root?.Window;
+        var isMain = window == _clyde.MainWindow;
+        if (!isMain && window is { IsVisible: false })
+            return;
+
         _uiManager.ReleaseKeyboardFocus();
-        if (_mainHasFocus || control.Root?.Window != _clyde.MainWindow) {
+        if (window == null || (isMain ? _mainHasFocus : window.IsFocused)) {
             typing?.GrabKeyboardFocus();
             return;
         }
@@ -85,12 +105,20 @@ internal sealed partial class MainWindowFocus {
         // Nothing can be typed in a window without the focus. Once the engine hears that this one has it, it gives the
         // keyboard to what had it there before, so it's this control's turn after that.
         _typing = typing;
-        _macrosGetKeys = typing == null;
+        _macrosGetKeysIn = typing == null ? window : null;
 
-        var front = _clyde.AllWindows.FirstOrDefault(window => window.IsFocused);
-        if (front != _clyde.MainWindow) {
+        var front = _clyde.AllWindows.FirstOrDefault(other => other.IsFocused);
+        if (front == null || front == window || window == _beingShown)
+            return;
+
+        if (isMain) {
             TakeFrom(front);
             GiveToMain();
+        } else if (IsWindows) {
+            // Windows brings a window that's shown to the front. It has no time to disappear from the screen. The main
+            // window can't do this, as every other window is one of its own and would go with it.
+            window.IsVisible = false;
+            window.IsVisible = true;
         }
     }
 
@@ -163,14 +191,15 @@ internal sealed partial class MainWindowFocus {
         if (args.Window == _steppingWindow?.ClydeWindow) // It passes the focus on
             return;
 
-        if (args.Window == _clyde.MainWindow) {
+        if (args.Window == _clyde.MainWindow)
             _mainHasFocus = args.Focused;
-            if (args.Focused && _macrosGetKeys)
-                _uiManager.ReleaseKeyboardFocus();
-            _macrosGetKeys &= !args.Focused;
-        }
 
         if (args.Focused) {
+            _beingShown = null;
+            if (args.Window == _macrosGetKeysIn)
+                _uiManager.ReleaseKeyboardFocus();
+            _macrosGetKeysIn = null;
+
             // If it's another window, the player or the window manager went there instead
             if (_typing is { VisibleInTree: true } typing && typing.Root?.Window == args.Window)
                 typing.GrabKeyboardFocus();
