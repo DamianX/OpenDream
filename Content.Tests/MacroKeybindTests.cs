@@ -1,5 +1,8 @@
+using System;
+using System.Linq;
 using NUnit.Framework;
 using OpenDreamClient.Interface;
+using Robust.Client.Input;
 
 namespace Content.Tests;
 
@@ -41,6 +44,17 @@ public sealed class MacroKeybindTests {
     }
 
     /// <summary>
+    /// No key that types a character may run macros while the player types
+    /// </summary>
+    [Test]
+    public void PunctuationTypesInInput() {
+        Assert.Multiple(() => {
+            foreach (string name in new[] { ";", ",", ".", "`" })
+                Assert.That(ParsedKeybind.Parse(name).TypesInInput, Is.True, name);
+        });
+    }
+
+    /// <summary>
     /// Which macros stop BYOND 516.1689 from sending what's typed on the map to the INPUT control. One in the set is enough.
     /// </summary>
     [Test]
@@ -67,5 +81,39 @@ public sealed class MacroKeybindTests {
     [TestCase("F2", ExpectedResult = false)]
     public bool KeyKeepsTypingFromInput(string macroName) {
         return ParsedKeybind.Parse(macroName).KeepsTypingFromInput;
+    }
+
+    /// <summary>
+    /// The names BYOND puts in place of an ANY macro's [[*]]. The server compares them case-sensitively, while a
+    /// skin can write them in any case.
+    /// </summary>
+    [Test]
+    public void KeyNamesMatchByond() {
+        string[] names = [
+            "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M",
+            "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z",
+            "0", "1", "2", "3", "4", "5", "6", "7", "8", "9",
+            "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12", "F13", "F14", "F15",
+            "Numpad0", "Numpad1", "Numpad2", "Numpad3", "Numpad4", "Numpad5", "Numpad6", "Numpad7", "Numpad8", "Numpad9",
+            "North", "South", "East", "West", "Northwest", "Southwest", "Northeast", "Southeast",
+            "Return", "Escape", "Tab", "Space", "Back", "Insert", "Delete", "Pause", "LWin", "RWin",
+            "Multiply", "Add", "Subtract", "Divide", "Shift", "Ctrl", "Alt",
+            ";", ",", ".", "`"
+        ];
+
+        Assert.Multiple(() => {
+            foreach (string name in names) {
+                foreach (string written in new[] { name, name.ToUpperInvariant(), name.ToLowerInvariant() }) {
+                    var key = ParsedKeybind.Parse(written).Key;
+
+                    Assert.That(key, Is.Not.Null, written);
+                    Assert.That(ParsedKeybind.KeyToKeyName(key!.Value), Is.EqualTo(name), written);
+                }
+            }
+
+            // No key has a name that isn't listed above
+            Assert.That(Enum.GetValues<Keyboard.Key>().Distinct().Select(ParsedKeybind.KeyToKeyName).OfType<string>(),
+                Is.EquivalentTo(names));
+        });
     }
 }
