@@ -441,32 +441,6 @@ internal sealed partial class ControlBrowser : InterfaceControl {
         "})();</script>";
 
     /// <summary>
-    /// Fills in the code and location of a page's key events, see <see cref="AddScripts"/>. RT gives CEF SDL's scan code
-    /// where it looks for the system's, so code was always empty and location 0. RT's keys are physical ones, as codes
-    /// are, and all have a keyCode of their own but these: the right Shift, Ctrl and Alt are taken for the left ones, and
-    /// the numpad's Enter for the main one. Keys that RT gives no keyCode, like Caps Lock and F16, still have no code.
-    /// </summary>
-    private const string KeyCodesScript = "<script>(function () {" +
-        "var codes = { 8: 'Backspace', 9: 'Tab', 13: 'Enter', 16: 'ShiftLeft', 17: 'ControlLeft', 18: 'AltLeft', 19: 'Pause', 27: 'Escape'," +
-            "32: 'Space', 33: 'PageUp', 34: 'PageDown', 35: 'End', 36: 'Home', 37: 'ArrowLeft', 38: 'ArrowUp', 39: 'ArrowRight', 40: 'ArrowDown'," +
-            "45: 'Insert', 46: 'Delete', 91: 'MetaLeft', 92: 'MetaRight', 106: 'NumpadMultiply', 107: 'NumpadAdd', 109: 'NumpadSubtract'," +
-            "110: 'NumpadDecimal', 111: 'NumpadDivide', 186: 'Semicolon', 187: 'Equal', 188: 'Comma', 189: 'Minus', 190: 'Period', 191: 'Slash'," +
-            "192: 'Backquote', 219: 'BracketLeft', 220: 'Backslash', 221: 'BracketRight', 222: 'Quote' };" +
-        "for (var i = 0; i < 26; i++) codes[65 + i] = 'Key' + String.fromCharCode(65 + i);" +
-        "for (i = 0; i < 10; i++) { codes[48 + i] = 'Digit' + i; codes[96 + i] = 'Numpad' + i; }" +
-        "for (i = 1; i <= 15; i++) codes[111 + i] = 'F' + i;" +
-        "function fill(name, find) {" +
-            "var own = Object.getOwnPropertyDescriptor(KeyboardEvent.prototype, name);" +
-            "Object.defineProperty(KeyboardEvent.prototype, name, { configurable: true, enumerable: own.enumerable, get: function () {" +
-                "var value = own.get.call(this);" +
-                "return value || !this.isTrusted || this.type === 'keypress' ? value : find(codes[this.keyCode] || '');" + // A keypress has a character there
-            "} });" +
-        "}" +
-        "fill('code', function (code) { return code; });" +
-        "fill('location', function (code) { return /^Numpad/.test(code) ? 3 : /^(Shift|Control|Alt|Meta)Left$/.test(code) ? 1 : code === 'MetaRight' ? 2 : 0; });" +
-        "})();</script>";
-
-    /// <summary>
     /// Does what a browser does with the Enter key, see <see cref="AddScripts"/>. RT gives a page Enter's key press but
     /// not the character it types, and browsers act on that character: Enter didn't send forms, press buttons or start
     /// new lines, and pages never heard its keypress. Once the key is released without that character arriving, this
@@ -627,7 +601,7 @@ internal sealed partial class ControlBrowser : InterfaceControl {
             break;
         }
 
-        return html.Insert(insertAt, script + ModifierKeysScript + KeyCodesScript + FocusEventsScript + EnterKeyScript + BrowserDropDowns.PageScript + PageLoadedScript);
+        return html.Insert(insertAt, script + BrowserKeys.PageScript + ModifierKeysScript + FocusEventsScript + EnterKeyScript + BrowserDropDowns.PageScript + PageLoadedScript);
     }
 
     /// <summary>
