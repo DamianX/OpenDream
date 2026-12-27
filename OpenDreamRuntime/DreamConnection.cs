@@ -1,5 +1,4 @@
 using System.Threading.Tasks;
-using System.Web;
 using DMCompiler.Bytecode;
 using OpenDreamRuntime.Objects;
 using OpenDreamRuntime.Objects.Types;
@@ -252,7 +251,7 @@ public sealed partial class DreamConnection {
     }
 
     public void HandleMsgTopic(MsgTopic pTopic) {
-        var hrefList = DreamProcNativeRoot.Params2List(_objectTree, HttpUtility.UrlDecode(pTopic.Query));
+        var hrefList = DreamProcNativeRoot.Params2List(_objectTree, pTopic.Query);
         using var srcRefValue = hrefList.GetElement(new DreamValue("src"));
         var src = DreamValue.Null;
 

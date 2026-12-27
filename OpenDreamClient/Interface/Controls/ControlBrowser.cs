@@ -5,6 +5,7 @@ using System.Web;
 using OpenDreamShared.Interface.Descriptors;
 using OpenDreamClient.Resources;
 using OpenDreamShared.Network.Messages;
+using OpenDreamShared.Dream;
 using Robust.Client.Graphics;
 using Robust.Client.UserInterface;
 using Robust.Client.UserInterface.Controls;
@@ -183,22 +184,18 @@ internal sealed partial class ControlBrowser : InterfaceControl {
         string? element = queryParams.Get("element");
         queryParams.Remove("element");
 
-        // Wrap each parameter in quotes so the entire value is used
+        // Reassemble the query params without element in winset syntax, with each in quotes so the entire value is used
+        var winsetParams = new StringBuilder();
         foreach (var paramKey in queryParams.AllKeys) {
             var paramValue = queryParams[paramKey];
             if (paramValue == null)
                 continue;
 
-            queryParams.Set(paramKey, $"\"{paramValue}\"");
+            winsetParams.Append($"{paramKey}={ParamsHelpers.QuoteValue(paramValue)};");
         }
 
-        // Reassemble the query params without element then convert to winset syntax
-        var modifiedQuery = queryParams.ToString();
-        modifiedQuery = HttpUtility.UrlDecode(modifiedQuery);
-        modifiedQuery = modifiedQuery!.Replace('&', ';'); // TODO: More robust parsing
-
         // We can finally call winset
-        InterfaceManager.WinSet(element, modifiedQuery);
+        InterfaceManager.WinSet(element, winsetParams.ToString());
     }
 
     /// <summary>

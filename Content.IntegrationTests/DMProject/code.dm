@@ -3,6 +3,10 @@
 /turf/border
 /mob/test
 
+/client/Topic(href, list/href_list)
+	if("topic_test" in href_list)
+		mob.name = href_list["topic_test"]
+
 var/global/list/areas_by_type = list()
 /area/New()
 	areas_by_type[type] = src

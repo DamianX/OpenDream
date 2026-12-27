@@ -6,23 +6,38 @@ using System.Web;
 namespace OpenDreamShared.Dream;
 
 public static class ParamsHelpers {
-    private static readonly Regex QuotedValue = new("=\\s*\"((?:[^\"\\\\]|\\\\.)*)\"", RegexOptions.Singleline);
+    // A setting's name and its value. Anything between that and the next setting is ignored.
+    private static readonly Regex QuotedValue = new("""((?:^|[;&?:])[^=;&"']*=\s*)(["'])((?:(?!\2)[^\\]|\\.)*)\2[^;&?:]*""", RegexOptions.Singleline);
+    private static readonly Regex UnquotedValue = new("""((?:^|[;&?:])[^=;&"']*=)((?:\[\[[^\]]*\]\]|[^"';&?:\s])(?:\[\[[^\]]*\]\]|[^;&?:\s])*)[^;&?:]*""", RegexOptions.Singleline);
     private static readonly Regex EscapeCode = new(@"\\(.)", RegexOptions.Singleline);
 
     /// <summary>
     /// A winset() takes a value in quotes as it's written, apart from escape codes. This URL-encodes those values,
     /// so that <see cref="EnumerateParams2List"/> gives what was in the quotes.
     /// </summary>
-    public static string EncodeQuotedValues(string winsetParams) {
+    /// <param name="winsetParams">The parameters of the winset()</param>
+    /// <param name="forParser">Whether the DMF parser reads the values next. That needs quotes around all of them, as
+    /// it would take a decoded space or semicolon for the end of the value.</param>
+    public static string EncodeQuotedValues(string winsetParams, bool forParser) {
+        if (forParser)
+            winsetParams = UnquotedValue.Replace(winsetParams, match => match.Groups[1].Value + QuoteValue(HttpUtility.UrlDecode(match.Groups[2].Value)));
+
         return QuotedValue.Replace(winsetParams, match => {
-            string value = EscapeCode.Replace(match.Groups[1].Value, code => code.Groups[1].Value switch {
+            string value = EscapeCode.Replace(match.Groups[3].Value, code => code.Groups[1].Value switch {
                 "n" => "\n",
                 "t" => "\t",
                 var character => character
             });
 
-            return "=" + HttpUtility.UrlEncode(value);
+            return match.Groups[1].Value + HttpUtility.UrlEncode(forParser ? QuoteValue(value) : value);
         });
+    }
+
+    /// <summary>
+    /// Puts a value in quotes, so that a winset() takes it as it is
+    /// </summary>
+    public static string QuoteValue(string value) {
+        return '"' + value.Replace("\\", "\\\\").Replace("\"", "\\\"") + '"';
     }
 
     /// <summary>

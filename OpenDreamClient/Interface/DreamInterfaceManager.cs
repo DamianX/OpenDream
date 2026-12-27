@@ -637,12 +637,9 @@ internal sealed partial class DreamInterfaceManager : IDreamInterfaceManager {
     }
 
     public void WinSet(string? controlId, string winsetParams) {
-        // The server runs these through list2params first
-        // Without a control, the DMF parser is what reads the quotes
-        if (!string.IsNullOrEmpty(controlId))
-            winsetParams = ParamsHelpers.EncodeQuotedValues(winsetParams);
-
-        var winsets = ParamsHelpers.EnumerateParams2List(winsetParams);
+        // The server runs lists through list2params first. Without a control, the DMF parser is what reads the quotes.
+        var encodedParams = ParamsHelpers.EncodeQuotedValues(winsetParams, forParser: string.IsNullOrEmpty(controlId));
+        var winsets = ParamsHelpers.EnumerateParams2List(encodedParams);
 
         if (string.IsNullOrEmpty(controlId)) {
             var parsedWinsets = winsets.ToDictionary(

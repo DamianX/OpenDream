@@ -96,11 +96,13 @@ public sealed class DMFLexer(string source) {
             }
             case '?':{
                 Advance();
+                _parsingAttributeName = true;
                 return new(TokenType.Ternary, c);
             }
             // If _parsingAttributeName is true, we're parsing ":[type].whatever"
             case ':' when _parsingAttributeName == false: {
                 Advance();
+                _parsingAttributeName = true;
                 return new(TokenType.Colon, c);
             }
             case '[': {

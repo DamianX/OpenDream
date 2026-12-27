@@ -49,7 +49,7 @@ public sealed class InterfaceMacroSet : InterfaceElement {
     }
 }
 
-public struct ParsedKeybind {
+internal struct ParsedKeybind {
     public bool Up;
     public bool Rep;
     public bool Shift;
