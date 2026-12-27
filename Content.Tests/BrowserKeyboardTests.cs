@@ -170,6 +170,32 @@ public sealed class BrowserKeyboardTests : ContentUnitTest {
         Assert.That(PageHasKeyboard, Is.True);
     }
 
+    /// <summary>
+    /// What had the focus in the page gets it back with the window. A prompt has the keyboard before the window below hears
+    /// that it lost the focus, so typing in a page's text field stopped after one.
+    /// </summary>
+    [TestCase("prompt", true)]
+    [TestCase("nothing", true)]
+    [TestCase("text box beside it", false)]
+    public void PageGetsItsFocusBack(string lostTo, bool getsIt) {
+        _isInFront = true;
+        ChangeFocus(true);
+        CheckFocus();
+
+        if (lostTo == "nothing") {
+            _uiManager.ReleaseKeyboardFocus();
+        } else {
+            var textBox = new LineEdit();
+            _uiManager.GetWindowRoot(lostTo == "prompt" ? Open().Item2 : _window)!.AddChild(textBox);
+            textBox.GrabKeyboardFocus();
+        }
+
+        CheckFocus();
+        Assert.That(typeof(ControlBrowser).GetField("_refocusOnReturn", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(_browser), Is.EqualTo(getsIt));
+
+        void CheckFocus() => typeof(ControlBrowser).GetMethod("CheckFocus", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(_browser, []);
+    }
+
     [Test]
     public void EveryPageTellsWhetherItTakesText() {
         Assert.That(ControlBrowser.AddScripts("<html><body></body></html>", ""), Does.Contain("fetch('/opendream-text-input?'"));

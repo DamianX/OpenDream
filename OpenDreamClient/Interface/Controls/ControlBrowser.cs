@@ -101,7 +101,7 @@ internal sealed partial class ControlBrowser : InterfaceControl {
     private bool _wasFocused;
 
     /// <summary>
-    /// Whether the page lost the focus with its window, and gets it back when the window does
+    /// Whether the page lost the focus to nothing else in its window, and gets it back when the window does
     /// </summary>
     private bool _refocusOnReturn;
 
@@ -128,7 +128,9 @@ internal sealed partial class ControlBrowser : InterfaceControl {
         var isFocused = windowFocused && _webView.HasKeyboardFocus();
         if (_wasFocused && !isFocused && !_isShutDown) {
             _webView.ExecuteJavaScript(BrowserDropDowns.CloseScript + ";" + UnfocusScript);
-            _refocusOnReturn = !windowFocused;
+            // A prompt has the keyboard before the window below hears that it lost the focus, and the map's focus=true
+            // only takes it from the page
+            _refocusOnReturn = !windowFocused || _userInterfaceManager.KeyboardFocused?.Root != _webView.Root;
             StopTextInput();
         }
 
