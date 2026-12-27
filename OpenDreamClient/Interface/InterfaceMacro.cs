@@ -95,7 +95,7 @@ public struct ParsedKeybind {
         (>= Keyboard.Key.A and <= Keyboard.Key.Z) or (>= Keyboard.Key.Num0 and <= Keyboard.Key.Num9));
 
     // Any case works in a skin, but ANY macros send these names as they are here, so they need BYOND's casing
-    private static Dictionary<string, Key> keyNameToKey = new Dictionary<string, Key>(StringComparer.OrdinalIgnoreCase) {
+    private static readonly Dictionary<string, Key> _keyNameToKey = new(StringComparer.OrdinalIgnoreCase) {
         {"A", Keyboard.Key.A},
         {"B", Keyboard.Key.B},
         {"C", Keyboard.Key.C},
@@ -213,26 +213,26 @@ public struct ParsedKeybind {
         {"Alt", Keyboard.Key.Alt},
     };
 
-    private static Dictionary<Key, string>? keyToKeyName;
+    private static Dictionary<Key, string>? _keyToKeyName;
 
     public static Key KeyNameToKey(string key) {
         // BYOND's CENTER is numpad 5 with NumLock off, which we can't tell apart from NUMPAD5.
-        // It's kept out of keyNameToKey so that NumpadNum5 is still named Numpad5.
+        // It's kept out of _keyNameToKey so that NumpadNum5 is still named Numpad5.
         if (key == "CENTER")
             return Keyboard.Key.NumpadNum5;
 
-        return keyNameToKey.GetValueOrDefault(key, Keyboard.Key.Unknown);
+        return _keyNameToKey.GetValueOrDefault(key, Keyboard.Key.Unknown);
     }
 
     public static string? KeyToKeyName(Key key) {
-        if (keyToKeyName == null) {
-            keyToKeyName = new Dictionary<Key, string>();
-            foreach (KeyValuePair<string, Key> entry in keyNameToKey) {
-                keyToKeyName[entry.Value] = entry.Key;
+        if (_keyToKeyName == null) {
+            _keyToKeyName = new Dictionary<Key, string>();
+            foreach (KeyValuePair<string, Key> entry in _keyNameToKey) {
+                _keyToKeyName[entry.Value] = entry.Key;
             }
         }
 
-        return keyToKeyName.GetValueOrDefault(key);
+        return _keyToKeyName.GetValueOrDefault(key);
     }
 
     /// <summary>
