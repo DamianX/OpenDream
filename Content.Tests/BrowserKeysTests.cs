@@ -55,7 +55,8 @@ public sealed class BrowserKeysTests : ContentUnitTest {
 
         Assert.That(page, Does.Contain(BrowserKeys.PageScript));
         Assert.That(BrowserKeys.PageScript, Does.Contain("get('code'")
-            .And.Contain("124:['ShiftRight',16,true]").And.Contain("121:['CapsLock',20,false]"));
+            .And.Contain("124:['ShiftRight',16,true,'']").And.Contain("121:['CapsLock',20,false,'CapsLock']")
+            .And.Contain("111:['AltRight',18,true,'AltGraph']"));
     }
 
     /// <summary>
@@ -100,6 +101,30 @@ public sealed class BrowserKeysTests : ContentUnitTest {
 
         void Press() => inputManager.Raise(mock => mock.FirstChanceOnKeyEvent += null,
             new KeyEventArgs(key, false, false, false, false, false, scanCode), KeyEventType.Down);
+    }
+
+    /// <summary>
+    /// The right Alt is an AltGr on most layouts other than the US one
+    /// </summary>
+    [TestCase("", "", false, Key.F15)]
+    [TestCase("Q", "Q", false, Key.F15)]
+    [TestCase("Q", "input-key-Q", false, Key.F15)] // The engine doesn't know the label
+    [TestCase("Q", "A", false, Key.NumpadDivide)] // French
+    [TestCase("BackSlash", "#", false, Key.NumpadDivide)] // British
+    [TestCase("", "", true, Key.NumpadDivide)] // The engine can tell on Linux
+    public void PageHearsWhetherTheRightAltIsAltGr(string labelledKey, string label, bool engineTells, Key sign) {
+        var heard = new List<Key>();
+        var inputManager = new Mock<IInputManager>();
+        inputManager.Setup(mock => mock.GetKeyName(It.IsAny<Key>())).Returns((Key key) => key.ToString() == labelledKey ? label : "");
+        inputManager.Setup(mock => mock.KeyUp(It.IsAny<KeyEventArgs>())).Callback((KeyEventArgs args) => heard.Add(args.Key));
+        BrowserKeys.Initialize(inputManager.Object, _uiManager);
+        GiveKeysToPage();
+
+        foreach (var scanCode in new[] { 226, 230 }) // The left one is an Alt everywhere
+            inputManager.Raise(mock => mock.FirstChanceOnKeyEvent += null,
+                new KeyEventArgs(Key.Alt, false, true, false, false, false, scanCode, altGr: engineTells), KeyEventType.Down);
+
+        Assert.That(heard, Is.EqualTo(new[] { BrowserKeys.Escape, sign }));
     }
 
     /// <summary>

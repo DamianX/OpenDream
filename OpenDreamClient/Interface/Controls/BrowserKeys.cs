@@ -27,12 +27,15 @@ internal static class BrowserKeys {
     /// <param name="Code">The key's code, and what the event's key is if RT has no keyCode for it</param>
     /// <param name="KeyCode">The keyCode in Chromium</param>
     /// <param name="Sign">The key that stands for this one, and its keyCode</param>
-    internal readonly record struct Named(string Code, int KeyCode, (Key Key, int KeyCode) Sign, bool HasKeyCode = false);
+    /// <param name="HasKeyCode">Whether RT gives it that keyCode</param>
+    /// <param name="KeyName">What the event's key is, if it's not what RT makes it either</param>
+    internal readonly record struct Named(string Code, int KeyCode, (Key Key, int KeyCode) Sign, bool HasKeyCode = false, string KeyName = "");
 
     // The keys that stand for these are ones that hardly anyone holds down, or has
     private static readonly Named ShiftRight = new("ShiftRight", 16, (Key.F13, 124), true);
     private static readonly Named ControlRight = new("ControlRight", 17, (Key.F14, 125), true);
     private static readonly Named AltRight = new("AltRight", 18, (Key.F15, 126), true);
+    private static readonly Named AltGraph = new("AltRight", 18, (Key.NumpadDivide, 111), true, "AltGraph");
     private static readonly Named NumpadEnter = new("NumpadEnter", 13, (Key.Pause, 19), true);
 
     internal static readonly Dictionary<Key, Named> WithoutKeyCode = new() {
@@ -51,26 +54,41 @@ internal static class BrowserKeys {
         [Key.F24] = new("F24", 135, (Key.F9, 120))
     };
 
-    internal static IEnumerable<Named> AllNamed => WithoutKeyCode.Values.Concat([ShiftRight, ControlRight, AltRight, NumpadEnter]);
+    internal static IEnumerable<Named> AllNamed => WithoutKeyCode.Values.Concat([ShiftRight, ControlRight, AltRight, AltGraph, NumpadEnter]);
+
+    /// <summary>What a US keyboard has on the keys whose labels differ between layouts</summary>
+    private static readonly (Key Key, string Label)[] UsLabels = [
+        .. Enumerable.Range(0, 26).Select(i => ((Key)((int)Key.A + i), ((char)('A' + i)).ToString())),
+        (Key.Minus, "-"), (Key.Equal, "="), (Key.LBracket, "["), (Key.RBracket, "]"), (Key.BackSlash, "\\"), (Key.SemiColon, ";"),
+        (Key.Apostrophe, "'"), (Key.Tilde, "`"), (Key.Comma, ","), (Key.Period, "."), (Key.Slash, "/")
+    ];
 
     /// <summary>
     /// Call this once the input manager is there
     /// </summary>
     public static void Initialize(IInputManager inputManager, IUserInterfaceManager uiManager) {
         inputManager.FirstChanceOnKeyEvent += (args, _) => {
-            if (uiManager.KeyboardFocused is WebViewControl && NameOf(args.Key, args.ScanCode) is { } name)
+            if (uiManager.KeyboardFocused is WebViewControl && NameOf(inputManager, args) is { } name)
                 Tell(inputManager, args, name);
         };
     }
 
     // The scan codes are SDL's
-    private static Named? NameOf(Key key, int scanCode) => (key, scanCode) switch {
+    private static Named? NameOf(IInputManager inputManager, KeyEventArgs args) => (args.Key, args.ScanCode) switch {
         (Key.Shift, 229) => ShiftRight,
         (Key.Control, 228) => ControlRight,
-        (Key.Alt, 230) => AltRight,
+        (Key.Alt, 230) => args.AltGr || HasAltGr(inputManager) ? AltGraph : AltRight,
         (Key.Return, 88) => NumpadEnter,
-        _ => WithoutKeyCode.TryGetValue(key, out var name) ? name : null
+        _ => WithoutKeyCode.TryGetValue(args.Key, out var name) ? name : null
     };
+
+    /// <summary>
+    /// Whether the right Alt is an AltGr, which types more characters and isn't an Alt to programs. RT can't tell on Windows:
+    /// it looks for the left Ctrl that Windows adds, but SDL keeps that to itself. Nearly every layout has one, except the US
+    /// one and those that share its labels, as Asian ones do. So this is wrong about Dvorak and US-International.
+    /// </summary>
+    private static bool HasAltGr(IInputManager inputManager) =>
+        UsLabels.Any(key => inputManager.GetKeyName(key.Key) is { Length: 1 } label && label != key.Label);
 
     private static void Tell(IInputManager inputManager, KeyEventArgs args, Named name) {
         // It would let go of a key that's held. The page then takes this one for the key it resembles, or doesn't get it.
@@ -104,10 +122,12 @@ internal static class BrowserKeys {
         "for (var i = 0; i < 26; i++) codes[65 + i] = 'Key' + String.fromCharCode(65 + i);" +
         "for (i = 0; i < 10; i++) { codes[48 + i] = 'Digit' + i; codes[96 + i] = 'Numpad' + i; }" +
         "for (i = 1; i <= 15; i++) codes[111 + i] = 'F' + i;" +
-        // By the keyCode of the key that stands for it: the code, the keyCode, and whether RT gives it that one
+        // By the keyCode of the key that stands for it: the code, the keyCode, whether RT gives it that one, and the key
         "var signs = {" + string.Join(",", AllNamed.Select(name =>
-            $"{name.Sign.KeyCode}:['{name.Code}',{name.KeyCode},{(name.HasKeyCode ? "true" : "false")}]")) + "};" +
+            $"{name.Sign.KeyCode}:['{name.Code}',{name.KeyCode},{(name.HasKeyCode ? "true" : "false")},'{(name.KeyName != "" || name.HasKeyCode ? name.KeyName : name.Code)}']")) + "};" +
         "var named = new WeakMap(), next = null, escaped = null;" +
+        // The events while AltGr is down, whether it and the left Alt are
+        "var withAltGr = new WeakSet(), altGr = false, alt = false;" +
         "function get(name, proto, find) {" +
             "var own = Object.getOwnPropertyDescriptor(proto, name);" +
             "Object.defineProperty(proto, name, { configurable: true, enumerable: own.enumerable, get: function () {" +
@@ -118,7 +138,18 @@ internal static class BrowserKeys {
         "}" +
         "var keyCode = get('keyCode', KeyboardEvent.prototype, function (value, name) { return value || (name ? name[1] : 0); });" +
         "get('which', UIEvent.prototype, function (value, name) { return value || (name ? name[1] : 0); });" +
-        "get('key', KeyboardEvent.prototype, function (value, name) { return name && !name[2] ? name[0] : value; });" +
+        "get('key', KeyboardEvent.prototype, function (value, name) { return name && name[3] || value; });" +
+        "var altKey = get('altKey', KeyboardEvent.prototype, function (value, name, e) { return value && !withAltGr.has(e); });" +
+        "var getState = KeyboardEvent.prototype.getModifierState;" +
+        "KeyboardEvent.prototype.getModifierState = function (key) {" +
+            "return key === 'AltGraph' && withAltGr.has(this) || (key === 'Alt' && withAltGr.has(this) ? this.altKey : getState.call(this, key));" +
+        "};" +
+        "function mark(e) {" +
+            "if (!e.isTrusted) return;" +
+            // They were let go of while the keys went elsewhere
+            "if (!altKey.call(e)) altGr = alt = false;" +
+            "if (altGr && !alt) withAltGr.add(e);" +
+        "}" +
         "function codeOf(name, e) { return name ? name[0] : codes[keyCode.call(e)] || ''; }" +
         "get('code', KeyboardEvent.prototype, function (value, name, e) { return value || codeOf(name, e); });" +
         "get('location', KeyboardEvent.prototype, function (value, name, e) {" +
@@ -129,7 +160,12 @@ internal static class BrowserKeys {
             "if (!e.isTrusted) return;" +
             "var code = keyCode.call(e), name = next, sign = escaped !== null && e.timeStamp - escaped < 50 && e.type === 'keyup' && signs[code];" +
             "next = escaped = null;" +
-            "if (name && code === (name[2] ? name[1] : 0)) { named.set(e, name); return; }" +
+            "if (name && code !== (name[2] ? name[1] : 0)) name = null;" +
+            "if (name) named.set(e, name);" +
+            "if (code === 18 && name && name[3]) altGr = e.type === 'keydown';" +
+            "else if (code === 18 && !name) alt = e.type === 'keydown';" +
+            "mark(e);" +
+            "if (name) return;" +
             "if (sign) next = sign;" +
             // Without a name, it's from a mouse button, or the numpad's Enter that a page also gets as the main one
             "else if (code) return;" +
@@ -137,5 +173,6 @@ internal static class BrowserKeys {
             "e.preventDefault(); e.stopImmediatePropagation();" +
         "}" +
         "window.addEventListener('keydown', listen, true); window.addEventListener('keyup', listen, true);" +
+        "window.addEventListener('keypress', mark, true);" +
         "})();</script>";
 }
