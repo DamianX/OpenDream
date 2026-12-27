@@ -347,6 +347,7 @@ public sealed class InterfaceMacro : InterfaceElement {
     private readonly bool _isAny;
 
     private bool _wasTyped; // Whether a text box got the last press of a +UP macro's key
+    private readonly HashSet<Key> _typedKeys = new(); // The same for ANY+UP: every key whose last press a text box got
 
     public InterfaceMacro(string contextName, MacroDescriptor descriptor, IEntitySystemManager entitySystemManager, IInputManager inputManager, IInputCmdContext inputContext, IUserInterfaceManager uiManager) : base(descriptor) {
         _entitySystemManager = entitySystemManager;
@@ -407,20 +408,34 @@ public sealed class InterfaceMacro : InterfaceElement {
     }
 
     private void FirstChanceKeyHandler(KeyEventArgs args, KeyEventType type) {
-        if (_inputManager.Contexts.ActiveContext != _inputContext) // don't trigger macro if we're not in the right context / macro set
-            return;
         if (!_isAny) // this is where we handle only the ANY macros
             return;
-        if ((type != KeyEventType.Up && _isRelease) || (type != KeyEventType.Down && !_isRelease))
-            return;
-        if (string.IsNullOrEmpty(Command))
-            return;
-        if (GoesToTextBox(!ParsedKeybind.Types(args.Key, false, false))) {
+
+        if (type == KeyEventType.Down) {
             // don't trigger  macros if we're typing somewhere
             // Ideally this would be way more robust and would instead go through the RT keybind pipeline, most importantly passing through control.KeyBindDown.
             // However, currently it all seems to be internal, protected or protected internal so no luck.
+            bool typed = GoesToTextBox(!ParsedKeybind.Types(args.Key, false, false));
+
+            if (_isRelease) {
+                // A release goes where its press went, as a prompt may open or close in between
+                if (typed)
+                    _typedKeys.Add(args.Key);
+                else
+                    _typedKeys.Remove(args.Key);
+                return;
+            }
+
+            if (typed)
+                return;
+        } else if (type != KeyEventType.Up || !_isRelease || _typedKeys.Remove(args.Key)) {
             return;
         }
+
+        if (_inputManager.Contexts.ActiveContext != _inputContext) // don't trigger macro if we're not in the right context / macro set
+            return;
+        if (string.IsNullOrEmpty(Command))
+            return;
 
         string? keyName = ParsedKeybind.KeyToKeyName(args.Key);
         if (keyName == null)
