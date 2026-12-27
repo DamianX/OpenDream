@@ -33,6 +33,7 @@ public sealed class BrowserKeyboardTests : ContentUnitTest {
     private ControlBrowser _browser = default!;
     private IClydeWindow _window = default!;
     private bool _takesText;
+    private bool _isInFront;
 
     protected override void OverrideIoC() {
         base.OverrideIoC();
@@ -57,7 +58,7 @@ public sealed class BrowserKeyboardTests : ContentUnitTest {
     [SetUp]
     public void OpenWindow() {
         _uiManager.ReleaseKeyboardFocus();
-        _takesText = false;
+        _takesText = _isInFront = false;
         (_browser, _window) = Open();
     }
 
@@ -105,6 +106,27 @@ public sealed class BrowserKeyboardTests : ContentUnitTest {
 
         Assert.That(_uiManager.KeyboardFocused, Is.Null);
         Assert.That(_takesText, Is.False);
+    }
+
+    /// <summary>
+    /// A winset with focus=true. A page in the back would take the keys from the window in front, which it can't cover.
+    /// </summary>
+    [TestCase(true, false, true)]
+    [TestCase(false, false, false)]
+    [TestCase(false, true, true)]
+    public void PageGetsTheKeyboardWhenTheGameSaysSo(bool isInFront, bool isMainWindow, bool getsIt) {
+        _isInFront = isInFront;
+        if (isMainWindow) {
+            var clyde = new Mock<IClyde>();
+            clyde.SetupGet(mock => mock.MainWindow).Returns(_window);
+            typeof(ControlBrowser).GetField("_clyde", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(_browser, clyde.Object);
+        }
+
+        _browser.SetProperty("focus", "false");
+        Assert.That(PageHasKeyboard, Is.False);
+
+        _browser.SetProperty("focus", "true");
+        Assert.That(PageHasKeyboard, Is.EqualTo(getsIt));
     }
 
     [Test]
@@ -181,6 +203,7 @@ public sealed class BrowserKeyboardTests : ContentUnitTest {
         window.SetupGet(mock => mock.Size).Returns(new Vector2i(640, 480));
         window.SetupGet(mock => mock.RenderTarget.Size).Returns(new Vector2i(640, 480));
         window.SetupGet(mock => mock.ContentScale).Returns(Vector2.One);
+        window.SetupGet(mock => mock.IsFocused).Returns(() => _isInFront);
         window.Setup(mock => mock.TextInputStart()).Callback(() => _takesText = true);
         window.Setup(mock => mock.TextInputStop()).Callback(() => _takesText = false);
         element.UIElement.Orphan();

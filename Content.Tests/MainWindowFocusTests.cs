@@ -20,7 +20,8 @@ using Robust.UnitTesting;
 namespace Content.Tests;
 
 /// <summary>
-/// Closing one of the game's windows gives the focus to the main window, never to another program's
+/// Closing one of the game's windows gives the focus to the main window, never to another program's.
+/// So does the focus=true of a control in the main window.
 /// </summary>
 [TestFixture]
 public sealed class MainWindowFocusTests : ContentUnitTest {
@@ -203,9 +204,71 @@ public sealed class MainWindowFocusTests : ContentUnitTest {
         }
     }
 
-    private static void ChangeFocus(OSWindow window, bool focused) => typeof(MainWindowFocus)
+    private static void ChangeFocus(OSWindow window, bool focused) => ChangeFocus(window.ClydeWindow!, focused);
+
+    private static void ChangeFocus(IClydeWindow window, bool focused) => typeof(MainWindowFocus)
         .GetMethod("OnWindowFocused", BindingFlags.Instance | BindingFlags.NonPublic)!
-        .Invoke(IoCManager.Resolve<MainWindowFocus>(), [new WindowFocusedEventArgs(focused, window.ClydeWindow!)]);
+        .Invoke(IoCManager.Resolve<MainWindowFocus>(), [new WindowFocusedEventArgs(focused, window)]);
+
+    /// <summary>
+    /// A control's focus=true brings its window to the front, and no control that had the keyboard there before gets it back
+    /// </summary>
+    [Test]
+    public void ControlThatGetsTheFocusBringsTheMainWindowForward([Values("popup", "main window", "other program")] string front, [Values] bool typing) {
+        var focus = IoCManager.Resolve<MainWindowFocus>();
+        var uiManager = IoCManager.Resolve<IUserInterfaceManager>();
+        var realClyde = IoCManager.Resolve<IClyde>();
+        var mainWindow = new Mock<IClydeWindow>();
+        mainWindow.SetupGet(mock => mock.Id).Returns(new WindowId(_lastId++));
+        mainWindow.SetupGet(mock => mock.RenderTarget.Size).Returns(new Vector2i(1000, 1000));
+        mainWindow.SetupGet(mock => mock.ContentScale).Returns(Vector2.One);
+        var popup = CreateMock("popup").Object;
+        popup.IsVisible = true;
+        _isFocused = front == "popup";
+        mainWindow.SetupGet(mock => mock.IsFocused).Returns(front == "main window");
+
+        var clyde = new Mock<IClyde>();
+        clyde.SetupGet(mock => mock.AllWindows).Returns([mainWindow.Object, popup]);
+        clyde.SetupGet(mock => mock.MainWindow).Returns(mainWindow.Object);
+        SetField(typeof(MainWindowFocus), focus, "_clyde", clyde.Object);
+        var root = uiManager.CreateWindowRoot(mainWindow.Object);
+
+        try {
+            var map = new Control();
+            var before = new LineEdit();
+            var textBox = new LineEdit();
+            root.AddChild(map);
+            root.AddChild(before);
+            root.AddChild(textBox);
+            before.GrabKeyboardFocus();
+            if (front != "main window")
+                ChangeFocus(mainWindow.Object, false);
+            _steps.Clear();
+
+            focus.GiveKeyboard(typing ? textBox : map, typing ? textBox : null);
+            Assert.That(uiManager.KeyboardFocused, Is.EqualTo(typing && front == "main window" ? textBox : null));
+            Assert.That(_steps, Is.EqualTo(front == "popup" ? new[] { "show step", "hide step" } : []));
+
+            if (front == "main window")
+                return;
+
+            // What the engine does before the game hears of it
+            before.GrabKeyboardFocus();
+            ChangeFocus(mainWindow.Object, true);
+            Assert.That(uiManager.KeyboardFocused, Is.EqualTo(typing ? textBox : null));
+
+            // That was for once
+            ChangeFocus(mainWindow.Object, false);
+            before.GrabKeyboardFocus();
+            ChangeFocus(mainWindow.Object, true);
+            Assert.That(uiManager.KeyboardFocused, Is.EqualTo(before));
+        } finally {
+            uiManager.ReleaseKeyboardFocus();
+            ChangeFocus(mainWindow.Object, true);
+            uiManager.DestroyWindowRoot(mainWindow.Object);
+            SetField(typeof(MainWindowFocus), focus, "_clyde", realClyde);
+        }
+    }
 
     /// <summary>
     /// The player is in another program, or in another of the game's windows, and stays there

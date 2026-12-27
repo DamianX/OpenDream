@@ -88,10 +88,10 @@ internal sealed class ControlInput(ControlDescriptor controlDescriptor, ControlW
             case "focus":
                 var focusValue = new DMFPropertyBool(value);
                 if (focusValue.Value) {
-                    if (_multiLineBox != null)
-                        _multiLineBox.GrabKeyboardFocus();
-                    else
+                    if (_multiLineBox == null)
                         _textBox.StartTyping();
+
+                    IoCManager.Resolve<MainWindowFocus>().GiveKeyboard(UIElement, _multiLineBox != null ? _multiLineBox : _textBox);
                 }
 
                 break;

@@ -5,6 +5,7 @@ using System.Text.RegularExpressions;
 using System.Web;
 using OpenDreamShared.Dream;
 using OpenDreamShared.Interface.Descriptors;
+using OpenDreamShared.Interface.DMF;
 using OpenDreamClient.Resources;
 using OpenDreamShared.Network.Messages;
 using Robust.Client.Graphics;
@@ -44,6 +45,7 @@ internal sealed partial class ControlBrowser : InterfaceControl {
     [Dependency] private IClyde _clyde = default!;
     [Dependency] private ITaskManager _taskManager = default!;
     [Dependency] private IGameTiming _gameTiming = default!;
+    [Dependency] private MainWindowFocus _mainWindowFocus = default!;
 
     private readonly ISawmill _sawmill = Logger.GetSawmill("opendream.browser");
 
@@ -154,8 +156,30 @@ internal sealed partial class ControlBrowser : InterfaceControl {
 
         _refocusOnReturn = false;
         _wasFocused |= _webView.HasKeyboardFocus(); // So the page loses it again if the click that brought the window back went elsewhere
-        _webView.ExecuteJavaScript("window.opendreamTellTextInput && opendreamTellTextInput()");
+        AskForTextInput();
     }
+
+    public override void SetProperty(string property, string value, bool manualWinset = false) {
+        switch (property) {
+            case "focus":
+                // A window of its own can't be brought to the front, but its page gets the keys once the player does that
+                var window = _webView.Root?.Window;
+                if (!_isShutDown && new DMFPropertyBool(value).Value && window != null && (window == _clyde.MainWindow || window.IsFocused)) {
+                    _mainWindowFocus.GiveKeyboard(_webView, _webView);
+                    AskForTextInput();
+                }
+
+                break;
+            default:
+                base.SetProperty(property, value, manualWinset);
+                break;
+        }
+    }
+
+    /// <summary>
+    /// Has the page say again whether it has the focus on a text field, as it only does so when that changes
+    /// </summary>
+    private void AskForTextInput() => _webView.ExecuteJavaScript("window.opendreamTellTextInput && opendreamTellTextInput()");
 
     /// <summary>
     /// Whether this turned on the window's text input, without which a field gets key presses but no text. RT does so
