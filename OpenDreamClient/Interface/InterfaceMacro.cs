@@ -147,6 +147,15 @@ public struct ParsedKeybind {
         {"F13", Keyboard.Key.F13},
         {"F14", Keyboard.Key.F14},
         {"F15", Keyboard.Key.F15},
+        {"F16", Keyboard.Key.F16},
+        {"F17", Keyboard.Key.F17},
+        {"F18", Keyboard.Key.F18},
+        {"F19", Keyboard.Key.F19},
+        {"F20", Keyboard.Key.F20},
+        {"F21", Keyboard.Key.F21},
+        {"F22", Keyboard.Key.F22},
+        {"F23", Keyboard.Key.F23},
+        {"F24", Keyboard.Key.F24},
         {"Numpad0", Keyboard.Key.NumpadNum0},
         {"Numpad1", Keyboard.Key.NumpadNum1},
         {"Numpad2", Keyboard.Key.NumpadNum2},
@@ -177,16 +186,27 @@ public struct ParsedKeybind {
         //{"Snapshot", Keyboard.Key.PrintScreen},
         {"LWin", Keyboard.Key.LSystem},
         {"RWin", Keyboard.Key.RSystem},
-        //{"Apps", Keyboard.Key.Apps},
+        {"Apps", Keyboard.Key.Menu},
+        {"Capslock", Keyboard.Key.CapsLock},
+        {"Scroll", Keyboard.Key.ScrollLock},
+        {"Help", Keyboard.Key.Help},
         {"Multiply", Keyboard.Key.NumpadMultiply},
         {"Add", Keyboard.Key.NumpadAdd},
         {"Subtract", Keyboard.Key.NumpadSubtract},
         {"Divide", Keyboard.Key.NumpadDivide},
+        {"Decimal", Keyboard.Key.NumpadDecimal},
         // Undocumented but work in BYOND
         {";", Keyboard.Key.SemiColon},
         {",", Keyboard.Key.Comma},
         {".", Keyboard.Key.Period},
         {"`", Keyboard.Key.Tilde},
+        {"/", Keyboard.Key.Slash},
+        {"\\", Keyboard.Key.BackSlash},
+        {"[", Keyboard.Key.LBracket},
+        {"]", Keyboard.Key.RBracket},
+        {"'", Keyboard.Key.Apostrophe},
+        {"=", Keyboard.Key.Equal},
+        {"-", Keyboard.Key.Minus},
         //TODO: Right shift/ctrl/alt
         {"Shift", Keyboard.Key.Shift},
         {"Ctrl", Keyboard.Key.Control},
@@ -232,7 +252,9 @@ public struct ParsedKeybind {
 
     public static bool IsCharacter(Key key) {
         return key is (>= Keyboard.Key.A and <= Keyboard.Key.Z) or (>= Keyboard.Key.Num0 and <= Keyboard.Key.Num9) or
-            Keyboard.Key.SemiColon or Keyboard.Key.Comma or Keyboard.Key.Period or Keyboard.Key.Tilde;
+            Keyboard.Key.SemiColon or Keyboard.Key.Comma or Keyboard.Key.Period or Keyboard.Key.Tilde or
+            Keyboard.Key.Slash or Keyboard.Key.BackSlash or Keyboard.Key.LBracket or Keyboard.Key.RBracket or
+            Keyboard.Key.Apostrophe or Keyboard.Key.Equal or Keyboard.Key.Minus;
     }
 
     public static ParsedKeybind Parse(string keybind) {

@@ -49,7 +49,7 @@ public sealed class MacroKeybindTests {
     [Test]
     public void PunctuationTypesInInput() {
         Assert.Multiple(() => {
-            foreach (string name in new[] { ";", ",", ".", "`" })
+            foreach (string name in new[] { ";", ",", ".", "`", "/", "\\", "[", "]", "'", "=", "-" })
                 Assert.That(ParsedKeybind.Parse(name).TypesInInput, Is.True, name);
         });
     }
@@ -94,11 +94,12 @@ public sealed class MacroKeybindTests {
             "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z",
             "0", "1", "2", "3", "4", "5", "6", "7", "8", "9",
             "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12", "F13", "F14", "F15",
+            "F16", "F17", "F18", "F19", "F20", "F21", "F22", "F23", "F24",
             "Numpad0", "Numpad1", "Numpad2", "Numpad3", "Numpad4", "Numpad5", "Numpad6", "Numpad7", "Numpad8", "Numpad9",
             "North", "South", "East", "West", "Northwest", "Southwest", "Northeast", "Southeast",
-            "Return", "Escape", "Tab", "Space", "Back", "Insert", "Delete", "Pause", "LWin", "RWin",
-            "Multiply", "Add", "Subtract", "Divide", "Shift", "Ctrl", "Alt",
-            ";", ",", ".", "`"
+            "Return", "Escape", "Tab", "Space", "Back", "Insert", "Delete", "Pause", "LWin", "RWin", "Apps", "Capslock", "Scroll", "Help",
+            "Multiply", "Add", "Subtract", "Divide", "Decimal", "Shift", "Ctrl", "Alt",
+            ";", ",", ".", "`", "/", "\\", "[", "]", "'", "=", "-"
         ];
 
         Assert.Multiple(() => {
