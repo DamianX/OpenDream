@@ -1,6 +1,7 @@
 using OpenDreamClient.Interface.Controls;
 using OpenDreamShared.Dream;
 using OpenDreamShared.Network.Messages;
+using Robust.Client.UserInterface;
 using Robust.Shared.Network;
 using Robust.Shared.Timing;
 
@@ -33,6 +34,9 @@ public sealed partial class DummyDreamInterfaceManager : IDreamInterfaceManager 
 
     public InterfaceElement? FindElementWithId(string id) {
         return null;
+    }
+
+    public void GiveKeyboard(Control? page) {
     }
 
     public void SaveScreenshot(bool openDialog) {

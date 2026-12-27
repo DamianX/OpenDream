@@ -1,4 +1,5 @@
 ﻿using System.Diagnostics.CodeAnalysis;
+using System.Linq;
 using OpenDreamClient.Input;
 using OpenDreamClient.Interface.Controls.UI;
 using OpenDreamShared.Interface.Descriptors;
@@ -132,13 +133,33 @@ public sealed partial class ControlMap(ControlDescriptor controlDescriptor, Cont
 
                 value = new DMFPropertyVec2(mousePos);
                 return true;
-            case "focus": // The main map gets the keys that no other control takes
+            case "focus": // The main map gets the keys that no other control takes, also those pressed in a popup
+                var uiManager = IoCManager.Resolve<IUserInterfaceManager>();
+
                 value = new DMFPropertyBool(InterfaceManager.DefaultMap == this && UIElement.VisibleInTree &&
-                                            UIElement.Root?.Window is { IsFocused: true } &&
-                                            IoCManager.Resolve<IUserInterfaceManager>().KeyboardFocused == null);
+                                            uiManager.KeyboardFocused == null &&
+                                            uiManager.AllRoots.Any(root => root.Window is { IsFocused: true }));
                 return true;
             default:
                 return base.TryGetProperty(property, out value);
+        }
+    }
+
+    public override void SetProperty(string property, string value, bool manualWinset = false) {
+        switch (property) {
+            case "focus":
+                if (new DMFPropertyBool(value).Value) {
+                    var uiManager = IoCManager.Resolve<IUserInterfaceManager>();
+
+                    InterfaceManager.GiveKeyboard(null);
+                    uiManager.KeyboardFocused?.Root?.Window?.TextInputStop();
+                    uiManager.ReleaseKeyboardFocus();
+                }
+
+                break;
+            default:
+                base.SetProperty(property, value, manualWinset);
+                break;
         }
     }
 

@@ -79,6 +79,9 @@ internal sealed partial class DreamInterfaceManager : IDreamInterfaceManager {
 
     private ViewRange _view = new(5);
 
+    /// <summary>The page that gets the keyboard once its window has the focus</summary>
+    private Control? _nextPage;
+
     public void LoadInterfaceFromSource(string source) {
         Reset();
 
@@ -979,6 +982,36 @@ internal sealed partial class DreamInterfaceManager : IDreamInterfaceManager {
         } else {
             _sawmill.Verbose($"window id was not found (probably a modal) but was {(args.Focused ? "focused" : "defocused")}");
         }
+
+        if (args.Focused)
+            FocusNextPage(args.Window);
+    }
+
+    public void GiveKeyboard(Control? page) {
+        _nextPage = page;
+        if (page?.Root?.Window is { IsFocused: true } window)
+            FocusNextPage(window);
+    }
+
+    private void FocusNextPage(IClydeWindow window) {
+        if (_nextPage?.Root?.Window != window)
+            return;
+
+        var page = _nextPage;
+        _nextPage = null;
+        if (!page.VisibleInTree || !window.IsVisible)
+            return;
+
+        // The player is typing in a prompt that opened meanwhile
+        if (_uiManager.KeyboardFocused?.Root?.Window is { } typingIn && typingIn != window && typingIn != _clyde.MainWindow)
+            return;
+
+        page.GrabKeyboardFocus();
+
+        // CEF only asks for this when a text field is clicked, but the page may have put the cursor in one itself.
+        // The main window would keep it on for the macros after that.
+        if (window != _clyde.MainWindow)
+            window.TextInputStart();
     }
 
     private void LoadDescriptor(ElementDescriptor descriptor) {
@@ -1057,6 +1090,12 @@ public interface IDreamInterfaceManager {
     public bool ShowPopupMenus { get; }
     public int IconSize { get; }
     public CursorHolder Cursors { get; }
+
+    /// <summary>
+    /// Gives a page the keyboard, once its window has the focus
+    /// </summary>
+    /// <param name="page">The page, or null if the keyboard goes to something else, so that no page gets it later</param>
+    public void GiveKeyboard(Control? page);
 
     void Initialize();
     void FrameUpdate(FrameEventArgs frameEventArgs);

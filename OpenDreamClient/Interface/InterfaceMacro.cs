@@ -252,6 +252,9 @@ public sealed class InterfaceMacro : InterfaceElement {
     private readonly bool _isRelease;
     private readonly bool _isAny;
 
+    /// <summary>The keys that were pressed while a control had the keyboard</summary>
+    private readonly HashSet<Key> _typedKeys = new();
+
     public InterfaceMacro(string contextName, MacroDescriptor descriptor, IEntitySystemManager entitySystemManager, IInputManager inputManager, IInputCmdContext inputContext, IUserInterfaceManager uiManager) : base(descriptor) {
         _entitySystemManager = entitySystemManager;
         _uiManager = uiManager;
@@ -294,6 +297,16 @@ public sealed class InterfaceMacro : InterfaceElement {
     }
 
     private void FirstChanceKeyHandler(KeyEventArgs args, KeyEventType type) {
+        // A release goes where the press went, even if a window with a page opened meanwhile. Otherwise the game would
+        // think that the key is still held.
+        bool isTyped = (type == KeyEventType.Up) ? _typedKeys.Remove(args.Key) : _uiManager.KeyboardFocused != null;
+        if (type == KeyEventType.Down) {
+            if (isTyped)
+                _typedKeys.Add(args.Key);
+            else
+                _typedKeys.Remove(args.Key);
+        }
+
         if (_inputManager.Contexts.ActiveContext != _inputContext) // don't trigger macro if we're not in the right context / macro set
             return;
         if (!_isAny) // this is where we handle only the ANY macros
@@ -302,7 +315,7 @@ public sealed class InterfaceMacro : InterfaceElement {
             return;
         if (string.IsNullOrEmpty(Command))
             return;
-        if (_uiManager.KeyboardFocused != null) {
+        if (isTyped) {
             // don't trigger  macros if we're typing somewhere
             // Ideally this would be way more robust and would instead go through the RT keybind pipeline, most importantly passing through control.KeyBindDown.
             // However, currently it all seems to be internal, protected or protected internal so no luck.

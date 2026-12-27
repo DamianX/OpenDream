@@ -26,6 +26,9 @@ public sealed partial class ControlWindow : InterfaceControl {
 
     public WindowDescriptor WindowDescriptor => (WindowDescriptor)ElementDescriptor;
 
+    /// <summary>The page that gets the keyboard when this window is shown</summary>
+    public Control? Page { get; set; }
+
     private PanelContainer _menuContainer = default!;
     private LayoutContainer _canvas = default!;
 
@@ -66,6 +69,15 @@ public sealed partial class ControlWindow : InterfaceControl {
     public void CloseChildWindow() {
         if(_myWindow.osWindow is not null)
             _myWindow.osWindow.Close();
+    }
+
+    /// <summary>
+    /// Call this when the window is shown. As in BYOND, its page can be typed in without being clicked first if browse()
+    /// made the window, or if the game set the focus of the page.
+    /// </summary>
+    public void GiveKeyboardToPage() {
+        if (Page != null)
+            InterfaceManager.GiveKeyboard(Page);
     }
 
     public OSWindow CreateWindow() {
@@ -207,6 +219,9 @@ public sealed partial class ControlWindow : InterfaceControl {
         }
 
         if (osWindow != null && osWindow.ClydeWindow != null) {
+            if (WindowDescriptor.IsVisible.Value && !osWindow.ClydeWindow.IsVisible)
+                GiveKeyboardToPage();
+
             osWindow.ClydeWindow.IsVisible = WindowDescriptor.IsVisible.Value;
         } else if (clydeWindow != null) {
             clydeWindow.IsVisible = WindowDescriptor.IsVisible.Value;

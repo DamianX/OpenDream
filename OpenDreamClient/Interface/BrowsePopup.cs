@@ -39,9 +39,11 @@ internal sealed class BrowsePopup {
         _window.Closed += OnWindowClosed;
 
         Browser = (ControlBrowser)WindowElement.ChildControls[0];
+        WindowElement.Page = Browser.WebView;
     }
 
     public void Open() {
+        WindowElement.GiveKeyboardToPage();
         _window.Show();
         // _window.Focus();
     }

@@ -52,8 +52,11 @@ internal sealed class ControlInput(ControlDescriptor controlDescriptor, ControlW
         switch (property) {
             case "focus":
                 var focusValue = new DMFPropertyBool(value);
-                if (focusValue.Value)
+                if (focusValue.Value) {
+                    InterfaceManager.GiveKeyboard(null);
                     _textBox.GrabKeyboardFocus();
+                }
+
                 break;
             case "text":
                 _textBox.Text = value;

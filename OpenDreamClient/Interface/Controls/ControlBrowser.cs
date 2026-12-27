@@ -42,6 +42,8 @@ internal sealed partial class ControlBrowser : InterfaceControl {
     private PanelContainer _panel = default!;
     private WebViewControl _webView = default!;
 
+    public Control WebView => _webView;
+
     public ControlBrowser(ControlDescriptor controlDescriptor, ControlWindow window)
         : base(controlDescriptor, window) {
         IoCManager.InjectDependencies(this);
@@ -85,6 +87,24 @@ internal sealed partial class ControlBrowser : InterfaceControl {
                 return true;
             default:
                 return base.TryGetProperty(property, out value);
+        }
+    }
+
+    public override void SetProperty(string property, string value, bool manualWinset = false) {
+        switch (property) {
+            case "focus":
+                if (!new DMFPropertyBool(value).Value)
+                    break;
+
+                if (Window != null)
+                    Window.Page = _webView; // For when the window is shown again
+                if (_webView.Root?.Window is { IsVisible: true })
+                    InterfaceManager.GiveKeyboard(_webView);
+
+                break;
+            default:
+                base.SetProperty(property, value, manualWinset);
+                break;
         }
     }
 
