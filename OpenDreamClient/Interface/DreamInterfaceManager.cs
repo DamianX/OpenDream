@@ -630,7 +630,7 @@ internal sealed partial class DreamInterfaceManager : IDreamInterfaceManager {
             string innerResult = WinGet(innerControlId, inner);
             hadWinget = true;
             result = result.Substring(0, startPos) + innerResult + result.Substring(endPos+2);
-            startPos = result.IndexOf("[[", StringComparison.Ordinal);
+            startPos = result.IndexOf("[[", startPos + innerResult.Length, StringComparison.Ordinal); // What was filled in stays as it is
         }
 
         return result;

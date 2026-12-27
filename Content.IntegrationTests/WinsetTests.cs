@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.Reflection;
 using System.Threading.Tasks;
 using NUnit.Framework;
@@ -42,7 +43,7 @@ public sealed class WinsetTests : ContentIntegrationTest {
         """;
 
     /// <summary>
-    /// The expected values are what BYOND 516.1689 gives, with and without a control
+    /// The expected values are what BYOND 516.1689 gives
     /// </summary>
     [TestCase("1+1", "1 1")]
     [TestCase("a%22b", "a\"b")]
@@ -66,6 +67,42 @@ public sealed class WinsetTests : ContentIntegrationTest {
             interfaceManager.WinSet(null, $"label2.text={value};label.is-visible=true");
             Assert.That(interfaceManager.WinGet("label2", "text"), Is.EqualTo(expected));
             Assert.That(interfaceManager.WinGet("label", "is-visible", forceSnowflake: true), Is.EqualTo("true"));
+        });
+    }
+
+    /// <summary>
+    /// These have characters in quotes that would start another setting without them, or the other way around
+    /// </summary>
+    [TestCase("label.text=\"https://x?a=b&c=d;e=\\\"f\\\"\"", "https://x?a=b&c=d;e=\"f\"", "two")]
+    [TestCase("label.text=a[[;label2.text=b]]", "a[[", "b]]")]
+    [TestCase("label.text=\"[[text]]\";label2.text=x%20[[text]]", "one", "x two")]
+    public async Task KeepsSettingsApart(string winset, string expected, string expected2) {
+        await OnInterface(interfaceManager => {
+            interfaceManager.WinSet(null, winset);
+            Assert.That(interfaceManager.WinGet("label", "text"), Is.EqualTo(expected));
+            Assert.That(interfaceManager.WinGet("label2", "text"), Is.EqualTo(expected2));
+        });
+    }
+
+    [Test]
+    public async Task ValueThatLooksItselfUpStays() {
+        await OnInterface(interfaceManager => {
+            interfaceManager.WinSet("label", "text=[[text]]");
+            interfaceManager.WinSet(null, "label.text=before%20[[text]]");
+            Assert.That(interfaceManager.WinGet("label", "text"), Is.EqualTo("before [[text]]"));
+        });
+    }
+
+    [TestCase('?')]
+    [TestCase('[')]
+    [TestCase('"')]
+    [TestCase('\\')]
+    public async Task LongValueIsQuick(char character) {
+        await OnInterface(interfaceManager => {
+            var watch = Stopwatch.StartNew();
+            interfaceManager.WinSet("label", "text=" + new string(character, 100000));
+            interfaceManager.WinSet("label", "text=\"" + new string(character, 100000));
+            Assert.That(watch.Elapsed, Is.LessThan(TimeSpan.FromSeconds(1)));
         });
     }
 
@@ -112,6 +149,8 @@ public sealed class WinsetTests : ContentIntegrationTest {
             if (shift)
                 inputManager.KeyDown(Key(Keyboard.Key.Shift));
             inputManager.KeyDown(Key(Keyboard.Key.F2));
+            if (name.Contains("UP"))
+                Assert.That(interfaceManager.WinGet("label", "text"), Is.EqualTo("one"));
             inputManager.KeyUp(Key(Keyboard.Key.F2));
             Assert.That(interfaceManager.WinGet("label", "text"), Is.EqualTo(expected));
 

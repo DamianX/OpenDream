@@ -7,8 +7,11 @@ namespace OpenDreamShared.Dream;
 
 public static class ParamsHelpers {
     // A setting's name and its value. Anything between that and the next setting is ignored.
-    private static readonly Regex QuotedValue = new("""((?:^|[;&?:])[^=;&"']*=\s*)(["'])((?:(?!\2)[^\\]|\\.)*)\2[^;&?:]*""", RegexOptions.Singleline);
-    private static readonly Regex UnquotedValue = new("""((?:^|[;&?:])[^=;&"']*=)((?:\[\[[^\]]*\]\]|[^"';&?:\s])(?:\[\[[^\]]*\]\]|[^;&?:\s])*)[^;&?:]*""", RegexOptions.Singleline);
+    private static readonly Regex WinsetValue = new("""
+        (?<name>(?:^|[;&?:])[^=;&?:"']*=\s*)
+        (?:(?<quote>["'])(?<quoted>(?:(?!\k<quote>)[^\\]|\\.)*)\k<quote>|(?!["'])(?<unquoted>(?:\[\[[^\[\];&]*\]\]|[^;&?:\s])+))
+        [^;&?:]*
+        """, RegexOptions.Singleline | RegexOptions.IgnorePatternWhitespace);
     private static readonly Regex EscapeCode = new(@"\\(.)", RegexOptions.Singleline);
 
     /// <summary>
@@ -19,17 +22,21 @@ public static class ParamsHelpers {
     /// <param name="forParser">Whether the DMF parser reads the values next. That needs quotes around all of them, as
     /// it would take a decoded space or semicolon for the end of the value.</param>
     public static string EncodeQuotedValues(string winsetParams, bool forParser) {
-        if (forParser)
-            winsetParams = UnquotedValue.Replace(winsetParams, match => match.Groups[1].Value + QuoteValue(HttpUtility.UrlDecode(match.Groups[2].Value)));
+        return WinsetValue.Replace(winsetParams, match => {
+            string value;
+            if (match.Groups["quoted"] is { Success: true } quoted) {
+                value = EscapeCode.Replace(quoted.Value, code => code.Groups[1].Value switch {
+                    "n" => "\n",
+                    "t" => "\t",
+                    var character => character
+                });
+            } else if (forParser) {
+                value = HttpUtility.UrlDecode(match.Groups["unquoted"].Value);
+            } else {
+                return match.Value;
+            }
 
-        return QuotedValue.Replace(winsetParams, match => {
-            string value = EscapeCode.Replace(match.Groups[3].Value, code => code.Groups[1].Value switch {
-                "n" => "\n",
-                "t" => "\t",
-                var character => character
-            });
-
-            return match.Groups[1].Value + HttpUtility.UrlEncode(forParser ? QuoteValue(value) : value);
+            return match.Groups["name"].Value + HttpUtility.UrlEncode(forParser ? QuoteValue(value) : value);
         });
     }
 
