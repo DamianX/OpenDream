@@ -84,6 +84,25 @@ public sealed class MacroKeybindTests {
     }
 
     /// <summary>
+    /// winset(src, "id", "parent=macro;name=Any+UP") gives the macro the name "Any UP", as an unquoted + is a space
+    /// </summary>
+    [Test]
+    [TestCase("Any UP", "ANY+UP")]
+    [TestCase("SHIFT F2", "SHIFT+F2")]
+    [TestCase("CTRL SHIFT F1 REP", "CTRL+SHIFT+F1+REP")]
+    public void SpacesSeparateLikePlus(string spaced, string written) {
+        Assert.That(ParsedKeybind.Parse(spaced), Is.EqualTo(ParsedKeybind.Parse(written)));
+    }
+
+    [Test]
+    [TestCase("")]
+    [TestCase("+")]
+    [TestCase("NOTAKEY")]
+    public void InvalidNamesThrow(string name) {
+        Assert.That(() => ParsedKeybind.Parse(name), Throws.Exception.With.Message.StartsWith("Invalid keybind"));
+    }
+
+    /// <summary>
     /// The names BYOND puts in place of an ANY macro's [[*]]. The server compares them case-sensitively, while a
     /// skin can write them in any case.
     /// </summary>

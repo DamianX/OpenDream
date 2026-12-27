@@ -261,7 +261,11 @@ public struct ParsedKeybind {
         ParsedKeybind parsed = new ParsedKeybind();
 
         bool foundKey = false;
-        string[] parts = keybind.ToUpperInvariant().Split('+');
+        // A winset() without quotes around the name turns its + into a space. BYOND reads both.
+        string[] parts = keybind.ToUpperInvariant().Split(['+', ' '], StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length == 0)
+            throw new Exception($"Invalid keybind: \"{keybind}\"");
+
         foreach (string part in parts) {
             switch (part) {
                 case "UP":
