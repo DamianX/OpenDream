@@ -146,8 +146,8 @@ internal static class BrowserKeys {
         "};" +
         "function mark(e) {" +
             "if (!e.isTrusted) return;" +
-            // They were let go of while the keys went elsewhere
-            "if (!altKey.call(e)) altGr = alt = false;" +
+            // A keydown or keyup can tell us Alt was released elsewhere. RT sends typed characters without modifiers.
+            "if (e.type !== 'keypress' && !altKey.call(e)) altGr = alt = false;" +
             "if (altGr && !alt) withAltGr.add(e);" +
         "}" +
         "function codeOf(name, e) { return name ? name[0] : codes[keyCode.call(e)] || ''; }" +
