@@ -13,7 +13,6 @@ using Robust.Client.Graphics;
 using Robust.Client.Input;
 using Robust.Client.UserInterface;
 using Robust.Client.UserInterface.Controls;
-using Robust.Shared.GameObjects;
 using Robust.Shared.Input;
 using Robust.Shared.IoC;
 using Robust.Shared.Maths;
@@ -444,8 +443,7 @@ public sealed class AnyMacroTests : ContentUnitTest {
         var descriptor = parser.Interface().MacroSetDescriptors.Single();
         Assert.That(parser.Errors, Is.Empty);
 
-        return new InterfaceMacroSet(descriptor, IoCManager.Resolve<IEntitySystemManager>(), IoCManager.Resolve<IInputManager>(),
-            IoCManager.Resolve<IUserInterfaceManager>());
+        return new InterfaceMacroSet(descriptor, IoCManager.Resolve<IInputManager>(), IoCManager.Resolve<IUserInterfaceManager>());
     }
 
     /// <summary>

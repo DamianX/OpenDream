@@ -17,7 +17,6 @@ public sealed class InterfaceMacroSet : InterfaceElement {
     private const string InputContextPrefix = "macroSet_";
 
     private readonly IInputManager _inputManager;
-    private readonly IEntitySystemManager _entitySystemManager;
     private readonly IInputCmdContext _inputContext;
     private readonly IUserInterfaceManager _uiManager;
 
@@ -25,9 +24,8 @@ public sealed class InterfaceMacroSet : InterfaceElement {
 
     private readonly ISawmill _sawmill = Logger.GetSawmill("opendream.macroset");
 
-    public InterfaceMacroSet(MacroSetDescriptor descriptor, IEntitySystemManager entitySystemManager, IInputManager inputManager, IUserInterfaceManager uiManager) : base(descriptor) {
+    public InterfaceMacroSet(MacroSetDescriptor descriptor, IInputManager inputManager, IUserInterfaceManager uiManager) : base(descriptor) {
         _inputManager = inputManager;
-        _entitySystemManager = entitySystemManager;
         _uiManager = uiManager;
 
         _inputContextName = $"{InputContextPrefix}{ElementDescriptor.Id}";
@@ -46,7 +44,7 @@ public sealed class InterfaceMacroSet : InterfaceElement {
         if (descriptor is not MacroDescriptor macroDescriptor)
             throw new ArgumentException($"Attempted to add a {descriptor} to a macro set", nameof(descriptor));
 
-        Macros.Add(macroDescriptor.Id.AsRaw(), new InterfaceMacro(_inputContextName, macroDescriptor, _entitySystemManager, _inputManager, _inputContext, _uiManager));
+        Macros.Add(macroDescriptor.Id.AsRaw(), new InterfaceMacro(_inputContextName, macroDescriptor, _inputManager, _inputContext, _uiManager));
     }
 
     /// <summary>
@@ -96,7 +94,7 @@ public struct ParsedKeybind {
         (>= Keyboard.Key.A and <= Keyboard.Key.Z) or (>= Keyboard.Key.Num0 and <= Keyboard.Key.Num9));
 
     // Any case works in a skin, but ANY macros send these names as they are here, so they need BYOND's casing
-    private static readonly Dictionary<string, Key> _keyNameToKey = new(StringComparer.OrdinalIgnoreCase) {
+    private static readonly Dictionary<string, Key> KeysByName = new(StringComparer.OrdinalIgnoreCase) {
         {"A", Keyboard.Key.A},
         {"B", Keyboard.Key.B},
         {"C", Keyboard.Key.C},
@@ -218,17 +216,17 @@ public struct ParsedKeybind {
 
     public static Key KeyNameToKey(string key) {
         // BYOND's CENTER is numpad 5 with NumLock off, which we can't tell apart from NUMPAD5.
-        // It's kept out of _keyNameToKey so that NumpadNum5 is still named Numpad5.
+        // It's kept out of KeysByName so that NumpadNum5 is still named Numpad5.
         if (key == "CENTER")
             return Keyboard.Key.NumpadNum5;
 
-        return _keyNameToKey.GetValueOrDefault(key, Keyboard.Key.Unknown);
+        return KeysByName.GetValueOrDefault(key, Keyboard.Key.Unknown);
     }
 
     public static string? KeyToKeyName(Key key) {
         if (_keyToKeyName == null) {
             _keyToKeyName = new Dictionary<Key, string>();
-            foreach (KeyValuePair<string, Key> entry in _keyNameToKey) {
+            foreach (KeyValuePair<string, Key> entry in KeysByName) {
                 _keyToKeyName[entry.Value] = entry.Key;
             }
         }
@@ -329,7 +327,7 @@ public struct ParsedKeybind {
         if (parsed.IsAny && (parsed.Shift || parsed.Ctrl || parsed.Alt || parsed.Rep))
             throw new Exception("ANY can only be combined with the +UP modifier");
 
-        if (parsed.Rep && parsed.Up)
+        if (parsed is { Rep: true, Up: true })
             throw new Exception("A macro cannot be both +REP and +UP");
 
         return parsed;
@@ -359,7 +357,6 @@ public sealed class InterfaceMacro : InterfaceElement {
         (ParsedKeybind.IsNumpadCharacter(binding.BaseKey) || (binding.BaseKey == Key.Space && !WorksWhileTyping));
 
     private MacroDescriptor MacroDescriptor => (MacroDescriptor)ElementDescriptor;
-    private readonly IEntitySystemManager _entitySystemManager;
     private readonly IUserInterfaceManager _uiManager;
     private readonly IInputCmdContext _inputContext;
     private readonly IInputManager _inputManager;
@@ -371,8 +368,7 @@ public sealed class InterfaceMacro : InterfaceElement {
     private readonly bool _isCenter;
     private bool _isWaitingForRelease; // See KeyPresses.IsStillHeld
 
-    public InterfaceMacro(string contextName, MacroDescriptor descriptor, IEntitySystemManager entitySystemManager, IInputManager inputManager, IInputCmdContext inputContext, IUserInterfaceManager uiManager) : base(descriptor) {
-        _entitySystemManager = entitySystemManager;
+    public InterfaceMacro(string contextName, MacroDescriptor descriptor, IInputManager inputManager, IInputCmdContext inputContext, IUserInterfaceManager uiManager) : base(descriptor) {
         _uiManager = uiManager;
         _inputContext = inputContext;
         _inputManager = inputManager;

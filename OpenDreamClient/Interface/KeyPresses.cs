@@ -20,8 +20,10 @@ internal sealed partial class KeyPresses {
     private enum Focus {
         /// <summary>The map, or anything else that doesn't take keys</summary>
         None,
+
         /// <summary>An INPUT control that has nothing to do with the key</summary>
         FreeInput,
+
         Input,
         Other
     }
