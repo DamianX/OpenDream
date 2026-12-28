@@ -136,4 +136,15 @@ public sealed class MacroKeybindTests {
                 Is.EquivalentTo(names));
         });
     }
+
+    /// <summary>
+    /// The macro is logged and skipped then
+    /// </summary>
+    [TestCase("ANY+REP")]
+    [TestCase("CTRL ANY")]
+    [TestCase("B+REP+UP")]
+    [TestCase("REP UP B")]
+    public void InvalidCombinationIsRejected(string name) {
+        Assert.Throws<Exception>(() => ParsedKeybind.Parse(name));
+    }
 }

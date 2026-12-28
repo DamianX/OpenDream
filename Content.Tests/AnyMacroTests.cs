@@ -34,7 +34,6 @@ public sealed class AnyMacroTests : ContentUnitTest {
 
     private readonly List<string> _commands = new();
     private Action<string>? _onCommand;
-    private KeyPresses _keyPresses = default!;
     private int _macroSetCount;
 #pragma warning disable NUnit1032 // Disposing controls is obsolete
     private LineEdit _textBox = default!;
@@ -53,9 +52,9 @@ public sealed class AnyMacroTests : ContentUnitTest {
         // RobustUnitTest leaves it uninitialized
         IoCManager.Resolve<ISerializationManager>().Initialize();
 
-        _keyPresses = new KeyPresses(IoCManager.Resolve<IInputManager>(), IoCManager.Resolve<IUserInterfaceManager>());
+        IoCManager.Resolve<KeyPresses>().Initialize();
         ((DummyDreamInterfaceManager)IoCManager.Resolve<IDreamInterfaceManager>()).CommandRun += command => {
-            _commands.Add(command);
+            _commands.Add(WhatVerbGets(command));
             _onCommand?.Invoke(command);
         };
 
@@ -75,7 +74,6 @@ public sealed class AnyMacroTests : ContentUnitTest {
         _onCommand = null;
         Activate(CreateMacroSet(Any, AnyUp));
         IoCManager.Resolve<IUserInterfaceManager>().ReleaseKeyboardFocus();
-        _input.StopIgnoringHeldKey();
         _input.Text = "";
         _commands.Clear();
     }
@@ -257,20 +255,23 @@ public sealed class AnyMacroTests : ContentUnitTest {
     }
 
     /// <summary>
-    /// The backslash in quotes would escape the closing one
+    /// The expected values are what BYOND 516.1689 gives. The name is put in with quotes around it, unless it has some.
     /// </summary>
     [TestCase("[[*]]", Keyboard.Key.BackSlash, "\\")]
     [TestCase("\"[[*]]\"", Keyboard.Key.BackSlash, "\\")]
     [TestCase("\"[[*]]\"", Keyboard.Key.Apostrophe, "'")]
     [TestCase("\"[[*]]\"", Keyboard.Key.W, "W")]
+    [TestCase("\"key:[[*]]\"", Keyboard.Key.W, "key:\"W\"\"")]
+    [TestCase("\"key:[[*]]\"", Keyboard.Key.BackSlash, "key:\"\\\"\"")]
+    [TestCase("\"[[*]]:key\"", Keyboard.Key.BackSlash, "\"\\\":key\"")]
+    [TestCase("\"a [[*]] b\"", Keyboard.Key.BackSlash, "a \"\\\" b")]
+    [TestCase("key:[[*]]", Keyboard.Key.BackSlash, "key:\"\\\"")]
     public void VerbGetsKey(string argument, Keyboard.Key key, string expected) {
         Activate(CreateMacroSet(("Any", $"down {argument}")));
         Down(key);
         Up(key);
 
-        VerbSystem.VerbArg[] arguments = [new() { Name = "key", Types = DreamValueType.Text }];
-        Assert.That(CommandArguments.TryParse(_commands.Single()["down ".Length..], arguments, false, out var values, out _));
-        Assert.That(values, Is.EqualTo(new[] { expected }));
+        Assert.That(_commands, Is.EqualTo(new[] { "down " + expected }));
     }
 
     /// <summary>
@@ -295,6 +296,146 @@ public sealed class AnyMacroTests : ContentUnitTest {
         Assert.That(_commands, Is.EquivalentTo(new[] { "down W", "up W", "up explicit-W" }));
     }
 
+    [Test]
+    public void CenterLeavesNumpadFiveToInput([Values] bool waiting) {
+        // The default skin has Center+REP, not Numpad5. NumLock on produces a text event.
+        var macros = CreateMacroSet(("Center+REP", ".center"));
+        Activate(macros);
+        if (waiting)
+            _input.WaitForTyping();
+        else
+            _input.StartTyping();
+
+        var sets = IoCManager.Resolve<IDreamInterfaceManager>().MacroSets;
+        sets["test"] = macros;
+        try {
+            Down(Keyboard.Key.NumpadNum5);
+            var binding = macros.Macros.Values.Single().Binding!;
+            var args = new GUIBoundKeyEventArgs(binding.Function, BoundKeyState.Down, default, false, default, default);
+            typeof(InputLineEdit).GetMethod("KeyBindDown", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(_input, [args]);
+            Type("5");
+            Up(Keyboard.Key.NumpadNum5);
+            Assert.That(_input.Text, Is.EqualTo("5"));
+        } finally {
+            sets.Remove("test");
+        }
+    }
+
+    [Test]
+    public void SecondShiftWhileTypingDoesNotLoseFirstShiftRelease() {
+        var input = IoCManager.Resolve<IInputManager>();
+        const int leftShift = 225, rightShift = 229; // SDL scancodes
+        Focus("");
+        input.KeyDown(new KeyEventArgs(Keyboard.Key.Shift, false, false, false, true, false, leftShift));
+        Down(Keyboard.Key.A);
+        Type("A");
+        Up(Keyboard.Key.A);
+        input.KeyDown(new KeyEventArgs(Keyboard.Key.Shift, false, false, false, true, false, rightShift));
+        input.KeyUp(new KeyEventArgs(Keyboard.Key.Shift, false, false, false, true, false, leftShift));
+        input.KeyUp(new KeyEventArgs(Keyboard.Key.Shift, false, false, false, false, false, rightShift));
+
+        Assert.That(_commands, Is.EqualTo(new[] { "down Shift", "up Shift" }));
+    }
+
+    /// <summary>
+    /// Both keys with one name held at once, as BYOND 516.1689 has it: the macros hear of one press. The release comes with the
+    /// last Shift or Ctrl, but with the first Enter.
+    /// </summary>
+    [TestCase(Keyboard.Key.Shift, 225, 229, "down Shift, first, up Shift, last")]
+    [TestCase(Keyboard.Key.Control, 224, 228, "down Ctrl, first, up Ctrl, last")]
+    [TestCase(Keyboard.Key.Return, 40, 88, "down Return, up Return, first, last")]
+    public void KeysThatShareANameAreOne(Keyboard.Key key, int scanCode, int otherScanCode, string expected) {
+        foreach (var releases in new[] { new[] { scanCode, otherScanCode }, [otherScanCode, scanCode] }) {
+            _commands.Clear();
+            Press(key, scanCode);
+            Press(key, otherScanCode);
+            Release(key, releases[0]);
+            _commands.Add("first");
+            Release(key, releases[1]);
+            _commands.Add("last");
+            Assert.That(string.Join(", ", _commands), Is.EqualTo(expected));
+        }
+    }
+
+    [Test]
+    public void ExplicitReleaseComesWithTheLastShift() {
+        Activate(CreateMacroSet(("Shift+UP", "up explicit")));
+        Press(Keyboard.Key.Shift, 225);
+        Press(Keyboard.Key.Shift, 229);
+        Release(Keyboard.Key.Shift, 225);
+        Assert.That(_commands, Is.Empty);
+
+        Release(Keyboard.Key.Shift, 229);
+        Assert.That(_commands, Is.EqualTo(new[] { "up explicit" }));
+    }
+
+    /// <summary>
+    /// Enter opens or closes a prompt while the numpad's one is held as well
+    /// </summary>
+    [TestCase(true, false, "down Return, up Return")]
+    [TestCase(false, true, "down Return, up Return")]
+    [TestCase(true, true, "")]
+    public void EnterThatIsHeldAcrossAPromptIsLetGoOfOnce(bool firstIsTyped, bool secondIsTyped, string expected) {
+        MoveFocus(firstIsTyped);
+        Press(Keyboard.Key.Return, 40);
+        MoveFocus(secondIsTyped);
+        Press(Keyboard.Key.Return, 88);
+        Release(Keyboard.Key.Return, 40);
+        Release(Keyboard.Key.Return, 88);
+        Assert.That(string.Join(", ", _commands), Is.EqualTo(expected));
+
+        // Neither is held anymore
+        _commands.Clear();
+        MoveFocus(false);
+        Down(Keyboard.Key.Return);
+        Up(Keyboard.Key.Return);
+        Assert.That(_commands, Is.EqualTo(new[] { "down Return", "up Return" }));
+
+        void MoveFocus(bool typing) {
+            if (typing)
+                _textBox.GrabKeyboardFocus();
+            else
+                IoCManager.Resolve<IUserInterfaceManager>().ReleaseKeyboardFocus();
+        }
+    }
+
+    [TestCase("CTRL+ANY")]
+    [TestCase("ANY+REP")]
+    [TestCase("B+REP+UP")]
+    public void InvalidWinsetMacroDoesNotAbortMacroSet(string name) {
+        var param = ParamsHelpers.EnumerateWinsetParams($"name={name}").Single();
+        string key = DMFParser.ElementWinSetValue(param.Value);
+        Assert.That(key, Is.EqualTo(name.Replace('+', ' ')));
+        Assert.DoesNotThrow(() => Activate(CreateMacroSet((key, "invalid"), Any)));
+
+        Down(Keyboard.Key.B);
+        Up(Keyboard.Key.B);
+        Assert.That(_commands, Is.EqualTo(new[] { "down B" }));
+    }
+
+    [Test]
+    public void SentSpaceStaysSuppressedAcrossModifier() {
+        Focus("");
+        Down(Keyboard.Key.Space);
+        Type(" ");
+        Down(Keyboard.Key.Shift);
+        Up(Keyboard.Key.Shift);
+        Down(Keyboard.Key.Space, isRepeat: true);
+        Type(" ");
+        Up(Keyboard.Key.Space);
+
+        Assert.That(_input.Text, Is.Empty);
+
+        // The next key types as usual, also while the last one is still held
+        Down(Keyboard.Key.Space);
+        Type(" ");
+        Down(Keyboard.Key.R);
+        Type("r");
+        Up(Keyboard.Key.Space);
+        Up(Keyboard.Key.R);
+        Assert.That(_input.Text, Is.EqualTo("r"));
+    }
+
     private InterfaceMacroSet CreateMacroSet(params (string Name, string Command)[] macros) {
         // Macros stay bound, so those of each test go by another name
         var skin = $"macro \"test{_macroSetCount++}\"\n" + string.Concat(macros.Select(macro =>
@@ -304,7 +445,19 @@ public sealed class AnyMacroTests : ContentUnitTest {
         Assert.That(parser.Errors, Is.Empty);
 
         return new InterfaceMacroSet(descriptor, IoCManager.Resolve<IEntitySystemManager>(), IoCManager.Resolve<IInputManager>(),
-            IoCManager.Resolve<IUserInterfaceManager>(), _keyPresses);
+            IoCManager.Resolve<IUserInterfaceManager>());
+    }
+
+    /// <summary>
+    /// The command with its argument as the verb gets it, without the quotes it's written in
+    /// </summary>
+    private static string WhatVerbGets(string command) {
+        if (command.Split(' ', 2) is not [var verb, var argument])
+            return command;
+
+        VerbSystem.VerbArg[] arguments = [new() { Name = "key", Types = DreamValueType.Text }];
+        Assert.That(CommandArguments.TryParse(argument, arguments, false, out var values, out _), command);
+        return $"{verb} {values.Single()}";
     }
 
     private static void Activate(InterfaceMacroSet macros) => InterfaceMacroSet.SetActive(IoCManager.Resolve<IInputManager>(), macros);
@@ -318,6 +471,14 @@ public sealed class AnyMacroTests : ContentUnitTest {
     private void Type(string text) {
         var args = new GUITextEnteredEventArgs(_input, new TextEnteredEventArgs(text));
         typeof(InputLineEdit).GetMethod("TextEntered", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(_input, [args]);
+    }
+
+    private static void Press(Keyboard.Key key, int scanCode) {
+        IoCManager.Resolve<IInputManager>().KeyDown(new KeyEventArgs(key, false, false, false, false, false, scanCode));
+    }
+
+    private static void Release(Keyboard.Key key, int scanCode) {
+        IoCManager.Resolve<IInputManager>().KeyUp(new KeyEventArgs(key, false, false, false, false, false, scanCode));
     }
 
     private static void Down(Keyboard.Key key, bool isRepeat = false, bool alt = false) {

@@ -98,8 +98,7 @@ public sealed class CommandBarTests : ContentUnitTest {
 
     private InterfaceMacroSet CreateMacroSet(string name) {
         return new InterfaceMacroSet(_skin.MacroSetDescriptors.Single(set => set.Id.Value == name),
-            IoCManager.Resolve<IEntitySystemManager>(), IoCManager.Resolve<IInputManager>(), IoCManager.Resolve<IUserInterfaceManager>(),
-            new KeyPresses(IoCManager.Resolve<IInputManager>(), IoCManager.Resolve<IUserInterfaceManager>()));
+            IoCManager.Resolve<IEntitySystemManager>(), IoCManager.Resolve<IInputManager>(), IoCManager.Resolve<IUserInterfaceManager>());
     }
 
     [Test]

@@ -1,6 +1,7 @@
 ﻿using System.Linq;
 using OpenDreamClient.Interface.Controls;
 using OpenDreamShared.Interface.Descriptors;
+using OpenDreamShared.Interface.DMF;
 using Robust.Client.Input;
 using Robust.Client.UserInterface;
 using Robust.Shared.Input;
@@ -19,17 +20,15 @@ public sealed class InterfaceMacroSet : InterfaceElement {
     private readonly IEntitySystemManager _entitySystemManager;
     private readonly IInputCmdContext _inputContext;
     private readonly IUserInterfaceManager _uiManager;
-    private readonly KeyPresses _keyPresses;
 
     private readonly string _inputContextName;
 
     private readonly ISawmill _sawmill = Logger.GetSawmill("opendream.macroset");
 
-    public InterfaceMacroSet(MacroSetDescriptor descriptor, IEntitySystemManager entitySystemManager, IInputManager inputManager, IUserInterfaceManager uiManager, KeyPresses keyPresses) : base(descriptor) {
+    public InterfaceMacroSet(MacroSetDescriptor descriptor, IEntitySystemManager entitySystemManager, IInputManager inputManager, IUserInterfaceManager uiManager) : base(descriptor) {
         _inputManager = inputManager;
         _entitySystemManager = entitySystemManager;
         _uiManager = uiManager;
-        _keyPresses = keyPresses;
 
         _inputContextName = $"{InputContextPrefix}{ElementDescriptor.Id}";
         if (inputManager.Contexts.TryGetContext(_inputContextName, out var existingContext)) {
@@ -47,7 +46,7 @@ public sealed class InterfaceMacroSet : InterfaceElement {
         if (descriptor is not MacroDescriptor macroDescriptor)
             throw new ArgumentException($"Attempted to add a {descriptor} to a macro set", nameof(descriptor));
 
-        Macros.Add(macroDescriptor.Id.AsRaw(), new InterfaceMacro(_inputContextName, macroDescriptor, _entitySystemManager, _inputManager, _inputContext, _uiManager, _keyPresses));
+        Macros.Add(macroDescriptor.Id.AsRaw(), new InterfaceMacro(_inputContextName, macroDescriptor, _entitySystemManager, _inputManager, _inputContext, _uiManager));
     }
 
     /// <summary>
@@ -73,53 +72,6 @@ public sealed class InterfaceMacroSet : InterfaceElement {
             // RT's default input context, ensure things like buttons still work
             inputManager.Contexts.SetActiveContext("common");
         }
-    }
-}
-
-/// <summary>
-/// Remembers where the focus was when each key was pressed. A key's macros can move it, so all of them go by this, and so
-/// do those of its release. Has to be made before the macros, to hear of a key first.
-/// </summary>
-public sealed class KeyPresses {
-    private enum Focus {
-        /// <summary>The map, or anything else that doesn't take keys</summary>
-        None,
-        /// <summary>An INPUT control that has nothing to do with the key</summary>
-        FreeInput,
-        Input,
-        Other
-    }
-
-    private readonly Dictionary<Key, Focus> _presses = new();
-    private readonly IUserInterfaceManager _uiManager;
-
-    public KeyPresses(IInputManager inputManager, IUserInterfaceManager uiManager) {
-        _uiManager = uiManager;
-        inputManager.FirstChanceOnKeyEvent += OnKeyEvent;
-    }
-
-    /// <summary>
-    /// Whether a text box or a page got the last press of a key, instead of the macros
-    /// </summary>
-    /// <param name="key">The key</param>
-    /// <param name="worksWhileTyping">Whether the macro runs while the player types in an INPUT control</param>
-    public bool WasTyped(Key key, bool worksWhileTyping) {
-        return _presses.GetValueOrDefault(key) switch {
-            Focus.None or Focus.FreeInput => false,
-            Focus.Input => !worksWhileTyping,
-            _ => true
-        };
-    }
-
-    private void OnKeyEvent(KeyEventArgs args, KeyEventType type) {
-        if (type != KeyEventType.Down)
-            return;
-
-        _presses[args.Key] = _uiManager.KeyboardFocused switch {
-            null => Focus.None,
-            InputLineEdit input => InterfaceMacro.IsFreeIn(input, args.Key) ? Focus.FreeInput : Focus.Input,
-            _ => Focus.Other
-        };
     }
 }
 
@@ -374,6 +326,12 @@ public struct ParsedKeybind {
             }
         }
 
+        if (parsed.IsAny && (parsed.Shift || parsed.Ctrl || parsed.Alt || parsed.Rep))
+            throw new Exception("ANY can only be combined with the +UP modifier");
+
+        if (parsed.Rep && parsed.Up)
+            throw new Exception("A macro cannot be both +REP and +UP");
+
         return parsed;
     }
 }
@@ -393,6 +351,13 @@ public sealed class InterfaceMacro : InterfaceElement {
     /// <summary>Whether it's a +UP macro</summary>
     public bool IsRelease => _isRelease;
 
+    /// <summary>
+    /// Whether its key doesn't type a character in an INPUT control where this macro runs. CENTER is on the numpad's 5, but
+    /// in BYOND it's what that key sends with NumLock off, and the one that types a 5 leaves it alone.
+    /// </summary>
+    internal bool RunsInsteadOfTyping => !_isRelease && !_isCenter && Binding is { } binding &&
+        (ParsedKeybind.IsNumpadCharacter(binding.BaseKey) || (binding.BaseKey == Key.Space && !WorksWhileTyping));
+
     private MacroDescriptor MacroDescriptor => (MacroDescriptor)ElementDescriptor;
     private readonly IEntitySystemManager _entitySystemManager;
     private readonly IUserInterfaceManager _uiManager;
@@ -403,15 +368,15 @@ public sealed class InterfaceMacro : InterfaceElement {
     private readonly bool _isRepeating;
     private readonly bool _isRelease;
     private readonly bool _isAny;
+    private readonly bool _isCenter;
+    private bool _isWaitingForRelease; // See KeyPresses.IsStillHeld
 
-    private InputLineEdit? _inputIgnoringKey; // The one that the last key doesn't type in, as an ANY macro ran
-
-    public InterfaceMacro(string contextName, MacroDescriptor descriptor, IEntitySystemManager entitySystemManager, IInputManager inputManager, IInputCmdContext inputContext, IUserInterfaceManager uiManager, KeyPresses keyPresses) : base(descriptor) {
+    public InterfaceMacro(string contextName, MacroDescriptor descriptor, IEntitySystemManager entitySystemManager, IInputManager inputManager, IInputCmdContext inputContext, IUserInterfaceManager uiManager) : base(descriptor) {
         _entitySystemManager = entitySystemManager;
         _uiManager = uiManager;
         _inputContext = inputContext;
         _inputManager = inputManager;
-        _keyPresses = keyPresses;
+        _keyPresses = IoCManager.Resolve<KeyPresses>();
 
         BoundKeyFunction function = new BoundKeyFunction($"{contextName}_{Id}");
         ParsedKeybind parsedKeybind;
@@ -426,13 +391,8 @@ public sealed class InterfaceMacro : InterfaceElement {
         _isRepeating = parsedKeybind.Rep;
         _isRelease = parsedKeybind.Up;
         _isAny = parsedKeybind.IsAny;
+        _isCenter = parsedKeybind.IsCenter;
         KeepsTypingFromInput = parsedKeybind.KeepsTypingFromInput;
-
-        if (_isAny && (parsedKeybind.Shift || parsedKeybind.Ctrl || parsedKeybind.Alt || parsedKeybind.Rep))
-            throw new Exception("ANY can only be combined with the +UP modifier");
-
-        if (_isRepeating && _isRelease)
-            throw new Exception("A macro cannot be both +REP and +UP");
 
         if (_isAny) {
             inputManager.FirstChanceOnKeyEvent += FirstChanceKeyHandler;
@@ -447,6 +407,7 @@ public sealed class InterfaceMacro : InterfaceElement {
         inputContext.AddFunction(function);
         Binding = inputManager.RegisterBinding(in binding);
         WorksWhileTyping = !parsedKeybind.TypesInInput;
+        inputManager.FirstChanceOnKeyEvent += FinishRelease;
         inputManager.SetInputCommand(function, InputCmdHandler.FromDelegate(OnMacroPress, OnMacroRelease, outsidePrediction: false));
     }
 
@@ -465,16 +426,12 @@ public sealed class InterfaceMacro : InterfaceElement {
 
     public override void Shutdown() {
         _inputManager.FirstChanceOnKeyEvent -= FirstChanceKeyHandler;
+        _inputManager.FirstChanceOnKeyEvent -= FinishRelease;
     }
 
     private void FirstChanceKeyHandler(KeyEventArgs args, KeyEventType type) {
         if (!_isAny) // this is where we handle only the ANY macros
             return;
-
-        if (type == KeyEventType.Down) {
-            _inputIgnoringKey?.StopIgnoringHeldKey();
-            _inputIgnoringKey = null;
-        }
 
         if (type != (_isRelease ? KeyEventType.Up : KeyEventType.Down))
             return;
@@ -483,7 +440,8 @@ public sealed class InterfaceMacro : InterfaceElement {
         // Ideally this would be way more robust and would instead go through the RT keybind pipeline, most importantly passing through control.KeyBindDown.
         // However, currently it all seems to be internal, protected or protected internal so no luck.
         // A release goes where its press went, as a prompt may open or close in between.
-        if (_keyPresses.WasTyped(args.Key, worksWhileTyping: !ParsedKeybind.Types(args.Key, false, false)))
+        bool worksWhileTyping = !ParsedKeybind.Types(args.Key, false, false);
+        if (!(_isRelease ? _keyPresses.IsRelease(args.Key, worksWhileTyping) : _keyPresses.IsPress(args.Key, worksWhileTyping)))
             return;
         if (_inputManager.Contexts.ActiveContext != _inputContext) // don't trigger macro if we're not in the right context / macro set
             return;
@@ -495,20 +453,40 @@ public sealed class InterfaceMacro : InterfaceElement {
             return;
 
         // These aren't bound to anything, so the text box doesn't see that a macro runs instead of typing.
-        // With Alt held, Windows makes a character of the numpad's digits once Alt is let go.
-        if (!_isRelease && _uiManager.KeyboardFocused is InputLineEdit input &&
-            (args.Key == Keyboard.Key.Space || ParsedKeybind.IsNumpadCharacter(args.Key))) {
-            input.IgnoreHeldKey();
-            _inputIgnoringKey = input;
-        }
+        if (!_isRelease && _uiManager.KeyboardFocused is InputLineEdit && (args.Key == Key.Space || ParsedKeybind.IsNumpadCharacter(args.Key)))
+            _keyPresses.IgnoreText();
 
-        // In quotes, the backslash key's name would escape the closing one
-        string command = Command.Replace("\"[[*]]\"", $"\"{keyName.Replace("\\", @"\\")}\"").Replace("[[*]]", keyName);
-        InterfaceManager.RunCommand(command);
+        InterfaceManager.RunCommand(FillInKeyName(Command, keyName));
         // args.Handle() omitted on purpose, in BYOND both the "specific" keybind and the ANY keybind are triggered
     }
 
+    /// <summary>
+    /// Puts the name of the key in place of each [[*]]. As in BYOND, and as with [[element.param]], that's text in quotes,
+    /// unless it's all that is between two quotes already.
+    /// </summary>
+    internal static string FillInKeyName(string command, string keyName) {
+        // These don't read quotes as verbs do
+        if (command.StartsWith(".winset") || command.StartsWith(".output"))
+            return command.Replace("[[*]]", keyName);
+
+        var quoted = new DMFPropertyString(keyName).AsArg();
+        return command.Replace("\"[[*]]\"", quoted).Replace("[[*]]", quoted);
+    }
+
+    /// <summary>
+    /// RT lets go of a binding with the first of the two keys that have its name
+    /// </summary>
+    private void FinishRelease(KeyEventArgs args, KeyEventType type) {
+        if (_isWaitingForRelease && type == KeyEventType.Up && args.Key == Binding?.BaseKey)
+            OnMacroRelease(null);
+    }
+
     private void OnMacroPress(ICommonSession? session) {
+        if (_isWaitingForRelease) { // It was never let go of
+            _isWaitingForRelease = false;
+            return;
+        }
+
         if (string.IsNullOrEmpty(Command))
             return;
         if (_isRelease)
@@ -518,6 +496,10 @@ public sealed class InterfaceMacro : InterfaceElement {
 
     private void OnMacroRelease(ICommonSession? session) {
         if (string.IsNullOrEmpty(Command))
+            return;
+
+        _isWaitingForRelease = (_isRelease || _isRepeating) && _keyPresses.IsStillHeld(Binding!.BaseKey);
+        if (_isWaitingForRelease)
             return;
 
         if (_isRepeating) {
