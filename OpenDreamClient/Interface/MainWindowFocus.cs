@@ -50,13 +50,21 @@ internal sealed partial class MainWindowFocus {
     /// <summary>The last window shown, while we wait for its focus event.</summary>
     private IClydeWindow? _beingShown;
 
-    private TimeSpan _shownAt;
+    /// <summary>
+    /// What had the keyboard in that window when it was shown, as a prompt's text box does. The windows below can still take it
+    /// in the meantime, when their own focus events come.
+    /// </summary>
+    private Control? _shownWith;
+
+    private (TimeSpan Time, uint Frame) _shownAt;
 
     /// <summary>
     /// <see cref="_beingShown"/>, unless that was too long ago for it to still take the focus by itself. The player is in
-    /// another program then, or the window manager left the window behind.
+    /// another program then, or the window manager left the window behind. A long time without frames says nothing, as the
+    /// events don't come then either.
     /// </summary>
-    private IClydeWindow? Opening => _timing.RealTime - _shownAt < TimeSpan.FromSeconds(3) ? _beingShown : null;
+    private IClydeWindow? Opening =>
+        _timing.RealTime - _shownAt.Time < TimeSpan.FromSeconds(3) || _timing.CurFrame - _shownAt.Frame < 10 ? _beingShown : null;
 
     /// <summary>What the game gave the keyboard to after it showed that window, which is yet to take it</summary>
     private (Control Control, Control? Typing)? _afterShown;
@@ -103,11 +111,16 @@ internal sealed partial class MainWindowFocus {
     /// Call this after showing a window in another way than with <see cref="Show"/>
     /// </summary>
     public void WasShown(IClydeWindow? window) {
-        _beingShown = window;
-        _shownAt = _timing.RealTime;
+        StartWaitingFor(window);
         _afterShown = null;
         if (_isTyping)
             _typing = null;
+    }
+
+    private void StartWaitingFor(IClydeWindow? window) {
+        _beingShown = window;
+        _shownWith = window != null && _uiManager.KeyboardFocused is { } focused && focused.Root?.Window == window ? focused : null;
+        _shownAt = (_timing.RealTime, _timing.CurFrame);
     }
 
     /// <summary>
@@ -136,9 +149,7 @@ internal sealed partial class MainWindowFocus {
         var hasFocus = window != opening && (isMain ? _mainHasFocus : window.IsFocused);
 
         // If the window won't come to the front by itself, the player goes on typing where they are until they turn to it.
-        // That's also so if it's about to lose the focus to a new window. The macros don't need it in front to get the keys.
-        if (typing != null && !CanBringForward(isMain) && opening != null)
-            hasFocus = false;
+        // The macros don't need its window in front to get the keys.
         if (typing == null || hasFocus || CanBringForward(isMain))
             _uiManager.ReleaseKeyboardFocus();
 
@@ -171,8 +182,7 @@ internal sealed partial class MainWindowFocus {
             window.IsVisible = true;
         }
 
-        _beingShown = window;
-        _shownAt = _timing.RealTime;
+        StartWaitingFor(window);
     }
 
     /// <summary>
@@ -248,6 +258,7 @@ internal sealed partial class MainWindowFocus {
         // A popup can be hidden or closed without ever getting focus, e.g. while the game is in the background.
         if (window == _beingShown) {
             _beingShown = null;
+            _shownWith = null;
             _afterShown = null;
         }
 
@@ -292,12 +303,16 @@ internal sealed partial class MainWindowFocus {
             if (mapFocused)
                 _uiManager.ReleaseKeyboardFocus();
 
+            if (args.Window == opening && _shownWith is { VisibleInTree: true } shownWith && shownWith.Root?.Window == args.Window)
+                FocusControl(shownWith);
+
             // If it's another window, the player or the window manager went there instead
             if (_typing is { VisibleInTree: true } typing && typing.Root?.Window == args.Window && args.Window.IsVisible)
                 FocusControl(typing);
 
             if (!isBeforeOpening) {
                 _beingShown = null;
+                _shownWith = null;
                 _afterShown = null;
                 _typing = null;
             }

@@ -18,6 +18,7 @@ using Robust.Shared.IoC;
 using Robust.Shared.Map;
 using Robust.Shared.Maths;
 using Robust.Shared.Serialization.Manager;
+using Robust.Shared.Timing;
 using Robust.UnitTesting;
 
 namespace Content.Tests;
@@ -376,16 +377,80 @@ public sealed class BrowserKeyboardTests : ContentUnitTest {
         });
     }
 
+    /// <summary>
+    /// Whatever the game asks for in the same moment, a prompt in front can be typed in
+    /// </summary>
     [Test]
-    public void PromptKeepsTheKeyboardFromAFieldBehindIt() {
-        WithMainWindowBehind((focus, main, field, _) => {
-            var prompt = new LineEdit();
-            _uiManager.GetWindowRoot(_window)!.AddChild(prompt);
-            focus.WasShown(_window);
-            prompt.GrabKeyboardFocus();
+    public void PromptOpenedAlongWithARequestCanBeTypedIn(
+        [Values("map, prompt", "field, prompt", "popup, its field, prompt", "popup, prompt, its field", "prompt, field")] string order) {
+        WithMainWindowBehind((focus, main, field, map) => {
+            var popupField = new LineEdit();
+            _uiManager.GetWindowRoot(_window)!.AddChild(popupField);
+            var host = new PromptHostWindow(main);
+            var prompt = new TextPrompt("Title", "Message", "", false, null);
+            Control? promptField = null;
+            foreach (var step in order.Split(", ")) {
+                if (step == "map")
+                    focus.GiveKeyboard(map, null);
+                else if (step == "field")
+                    focus.GiveKeyboard(field, field);
+                else if (step == "popup")
+                    focus.WasShown(_window);
+                else if (step == "its field")
+                    focus.GiveKeyboard(popupField, popupField);
+                else {
+                    host.ShowPrompt(prompt);
+                    promptField = _uiManager.KeyboardFocused;
+                }
+            }
 
-            focus.GiveKeyboard(field, field); // The main window still has the focus, as far as the engine has told
-            Assert.That(_uiManager.KeyboardFocused, Is.SameAs(prompt));
+            Assert.That(promptField?.Root?.Window, Is.SameAs(host.ClydeWindow));
+            if (order.StartsWith("popup")) {
+                ChangeFocus(false, main);
+                ChangeFocus(true);
+                ChangeFocus(false);
+            } else {
+                ChangeFocus(true, main); // From when the request brought it forward
+                ChangeFocus(false, main);
+            }
+
+            ChangeFocus(true, host.ClydeWindow);
+            Assert.That(_uiManager.KeyboardFocused, Is.SameAs(promptField));
+
+            prompt.Dismiss();
+            host.Discard();
+        });
+    }
+
+    /// <summary>
+    /// The window manager can leave a new popup behind without the main window ever losing the focus
+    /// </summary>
+    [Test]
+    public void FieldInFrontGetsTheKeyboardBeforeAPopupOpens() {
+        WithMainWindowBehind((focus, main, field, _) => {
+            focus.WasShown(_window);
+            focus.GiveKeyboard(field, field);
+            Assert.That(_uiManager.KeyboardFocused, Is.SameAs(field));
+
+            // It was given already, so the player's own choice counts from then on
+            _uiManager.ReleaseKeyboardFocus();
+            ChangeFocus(false, main);
+            LongAfterOpening();
+            ChangeFocus(true, main);
+            Assert.That(_uiManager.KeyboardFocused, Is.Null);
+        });
+    }
+
+    [Test]
+    public void RequestSurvivesAHitchWhileThePopupOpens() {
+        WithMainWindowBehind((focus, main, _, map) => {
+            focus.WasShown(_window);
+            focus.GiveKeyboard(map, null);
+            LongAfterOpening(frames: 1);
+            _isInFront = true;
+            ChangeFocus(false, main);
+            ChangeFocus(true);
+            Assert.That(_uiManager.KeyboardFocused, Is.Null);
         });
     }
 
@@ -565,8 +630,8 @@ public sealed class BrowserKeyboardTests : ContentUnitTest {
     }
 
     /// <summary>A window that hasn't taken the focus by now won't do so by itself</summary>
-    private static void LongAfterOpening() => typeof(MainWindowFocus).GetField("_shownAt", BindingFlags.Instance | BindingFlags.NonPublic)!
-        .SetValue(IoCManager.Resolve<MainWindowFocus>(), TimeSpan.FromHours(-1));
+    private static void LongAfterOpening(uint frames = 100) => typeof(MainWindowFocus).GetField("_shownAt", BindingFlags.Instance | BindingFlags.NonPublic)!
+        .SetValue(IoCManager.Resolve<MainWindowFocus>(), (TimeSpan.FromHours(-1), unchecked(IoCManager.Resolve<IGameTiming>().CurFrame - frames)));
 
     private bool PageHasKeyboard => _uiManager.KeyboardFocused is WebViewControl page && page.Root?.Window == _window;
 
