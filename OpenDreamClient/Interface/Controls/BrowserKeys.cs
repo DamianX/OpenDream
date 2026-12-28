@@ -77,15 +77,21 @@ internal static class BrowserKeys {
     private static Named? NameOf(IInputManager inputManager, KeyEventArgs args) => (args.Key, args.ScanCode) switch {
         (Key.Shift, 229) => ShiftRight,
         (Key.Control, 228) => ControlRight,
-        (Key.Alt, 230) => args.AltGr || HasAltGr(inputManager) ? AltGraph : AltRight,
+        (Key.Alt, 230) => (args.AltGr && EngineKnowsAltGr) || HasAltGr(inputManager) ? AltGraph : AltRight,
         (Key.Return, 88) => NumpadEnter,
         _ => WithoutKeyCode.TryGetValue(args.Key, out var name) ? name : null
     };
 
     /// <summary>
-    /// Whether the right Alt is an AltGr, which types more characters and isn't an Alt to programs. RT can't tell on Windows:
-    /// it looks for the left Ctrl that Windows adds, but SDL keeps that to itself. Nearly every layout has one, except the US
-    /// one and those that share its labels, as Asian ones do. So this is wrong about Dvorak and US-International.
+    /// On Windows, RT looks for the left Ctrl that Windows adds to AltGr. SDL keeps that one to itself, so RT only ever finds
+    /// one that's really held, along with a right Alt that may be an ordinary one.
+    /// </summary>
+    internal static bool EngineKnowsAltGr = Environment.NewLine != "\r\n"; // The sandbox allows no better way to tell
+
+    /// <summary>
+    /// Whether the right Alt is an AltGr, which types more characters and isn't an Alt to programs. Nearly every layout has
+    /// one, except the US one and those that share its labels, as Asian ones do. So this is wrong about Dvorak and
+    /// US-International.
     /// </summary>
     private static bool HasAltGr(IInputManager inputManager) =>
         UsLabels.Any(key => inputManager.GetKeyName(key.Key) is { Length: 1 } label && label != key.Label);
@@ -125,7 +131,7 @@ internal static class BrowserKeys {
         // By the keyCode of the key that stands for it: the code, the keyCode, whether RT gives it that one, and the key
         "var signs = {" + string.Join(",", AllNamed.Select(name =>
             $"{name.Sign.KeyCode}:['{name.Code}',{name.KeyCode},{(name.HasKeyCode ? "true" : "false")},'{(name.KeyName != "" || name.HasKeyCode ? name.KeyName : name.Code)}']")) + "};" +
-        "var named = new WeakMap(), next = null, escaped = null;" +
+        "var named = new WeakMap(), next = null, nextAt = 0, escaped = null;" +
         // When the keys that are down were last pressed, by their codes, and the presses that are repeats
         "var held = {}, repeats = new WeakSet();" +
         // The events while AltGr is down, whether it and the left Alt are
@@ -161,7 +167,7 @@ internal static class BrowserKeys {
         "});" +
         "function listen(e) {" +
             "if (!e.isTrusted) return;" +
-            "var code = keyCode.call(e), name = next, sign = signs[code];" +
+            "var code = keyCode.call(e), name = e.timeStamp - nextAt < 50 ? next : null, sign = signs[code];" +
             // A mouse button or Numpad Enter can also send a nameless release just before a real one.
             // Tell never uses a key that's down, so a release matching a press belongs to the page.
             "var isSign = sign && !held[codes[code]] && e.type === 'keyup' && escaped !== null && e.timeStamp - escaped < 50;" +
@@ -179,14 +185,16 @@ internal static class BrowserKeys {
                 "held[id] = e.type === 'keydown' ? e.timeStamp : undefined;" +
                 "return;" +
             "}" +
-            // Without a name, it's from a mouse button, or the numpad's Enter that a page also gets as the main one
-            "if (isSign) next = sign;" +
+            // Without a name, it's from a mouse button, a key that browsers don't know, or the numpad's Enter that a page also
+            // gets as the main one
+            "if (isSign) { next = sign; nextAt = e.timeStamp; }" +
             "else if (e.type === 'keyup') escaped = e.timeStamp;" +
             "e.preventDefault(); e.stopImmediatePropagation();" +
         "}" +
         "window.addEventListener('opendream-unfocus', function () {" +
             "held = {};" + // Their releases go elsewhere
             "next = escaped = null;" +
+            "altGr = alt = false;" +
         "});" +
         "window.addEventListener('keydown', listen, true); window.addEventListener('keyup', listen, true);" +
         "window.addEventListener('keypress', mark, true);" +

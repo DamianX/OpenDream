@@ -112,7 +112,11 @@ public sealed class BrowserKeysTests : ContentUnitTest {
     [TestCase("Q", "A", false, Key.NumpadDivide)] // French
     [TestCase("BackSlash", "#", false, Key.NumpadDivide)] // British
     [TestCase("", "", true, Key.NumpadDivide)] // The engine can tell on Linux
-    public void PageHearsWhetherTheRightAltIsAltGr(string labelledKey, string label, bool engineTells, Key sign) {
+    [TestCase("", "", true, Key.F15, true)] // On Windows, that's a Ctrl that's held as well
+    [TestCase("Q", "A", true, Key.NumpadDivide, true)]
+    public void PageHearsWhetherTheRightAltIsAltGr(string labelledKey, string label, bool engineTells, Key sign, bool onWindows = false) {
+        var engineKnows = BrowserKeys.EngineKnowsAltGr;
+        BrowserKeys.EngineKnowsAltGr = !onWindows;
         var heard = new List<Key>();
         var inputManager = new Mock<IInputManager>();
         inputManager.Setup(mock => mock.GetKeyName(It.IsAny<Key>())).Returns((Key key) => key.ToString() == labelledKey ? label : "");
@@ -124,6 +128,7 @@ public sealed class BrowserKeysTests : ContentUnitTest {
             inputManager.Raise(mock => mock.FirstChanceOnKeyEvent += null,
                 new KeyEventArgs(Key.Alt, false, true, false, false, false, scanCode, altGr: engineTells), KeyEventType.Down);
 
+        BrowserKeys.EngineKnowsAltGr = engineKnows;
         Assert.That(heard, Is.EqualTo(new[] { BrowserKeys.Escape, sign }));
     }
 
