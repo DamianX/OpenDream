@@ -63,7 +63,7 @@ internal sealed partial class ControlBrowser : InterfaceControl {
     public ControlBrowser(ControlDescriptor controlDescriptor, ControlWindow window)
         : base(controlDescriptor, window) {
         IoCManager.InjectDependencies(this);
-        _clyde.OnWindowFocused += OnWindowFocused;
+        _mainWindowFocus.WindowFocused += OnWindowFocused;
     }
 
     protected override Control CreateUIElement() {
@@ -94,7 +94,7 @@ internal sealed partial class ControlBrowser : InterfaceControl {
             return;
 
         _isShutDown = true;
-        _clyde.OnWindowFocused -= OnWindowFocused;
+        _mainWindowFocus.WindowFocused -= OnWindowFocused;
         _webView.Url = "about:blank"; // Stops the page's scripts even if the browser outlives this call
         _webView.AlwaysActive = false; // Closes the browser, now that its window took it out of the UI tree
     }
@@ -144,8 +144,8 @@ internal sealed partial class ControlBrowser : InterfaceControl {
     /// a window that loses the focus, and has given it back by the time this hears of the window's return. A frame can't
     /// tell, as the window's own focus changes on another thread first.
     /// </summary>
-    private void OnWindowFocused(WindowFocusedEventArgs args) {
-        if (!args.Focused || _isShutDown || args.Window != _webView.Root?.Window || !args.Window.IsVisible)
+    private void OnWindowFocused(IClydeWindow window, bool mapFocused) {
+        if (_isShutDown || window != _webView.Root?.Window || !window.IsVisible)
             return;
 
         // As in BYOND, the page in front gets every key without being clicked first, even if it has no use for them.
@@ -153,7 +153,7 @@ internal sealed partial class ControlBrowser : InterfaceControl {
         // But a control in the main window can still have the keyboard: the engine doesn't hear that window lose the focus
         // if it had it from the start.
         var focused = _userInterfaceManager.KeyboardFocused;
-        if (args.Window != _clyde.MainWindow && focused?.Root != _webView.Root && _webView.VisibleInTree) {
+        if (!mapFocused && window != _clyde.MainWindow && focused?.Root != _webView.Root && _webView.VisibleInTree) {
             // A prompt opened right after browse() already has the keyboard when the popup's focus event arrives.
             if (focused == null || !focused.GetSelfAndLogicalAncestors().Any(control => control is PromptWindow))
                 _webView.GrabKeyboardFocus();

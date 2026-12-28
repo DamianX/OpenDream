@@ -115,16 +115,40 @@ public sealed class BrowserKeyboardTests : ContentUnitTest {
         Assert.That(_uiManager.KeyboardFocused, Is.Null);
     }
 
-    /// <summary>
-    /// The map's focus=true gives the keys back to the macros while the window is still in front
-    /// </summary>
-    [Test]
-    public void PageGetsTheKeyboardAgainWhenItsWindowReturns() {
-        ChangeFocus(true);
-        _uiManager.ReleaseKeyboardFocus();
+    [TestCase("opening", false)]
+    [TestCase("opening", true)]
+    [TestCase("returning", false)]
+    [TestCase("returning", true)]
+    [TestCase("in front", true)]
+    public void ExplicitMapFocusLeavesKeysToMacrosUntilTheWindowReturns(string state, bool osHasFocus) {
+        var window = _browser.Window!;
+        window.AddChild(new ControlDescriptorMap {
+            Id = new DMFPropertyString("map"),
+            Type = new DMFPropertyString("MAP"),
+            Size = new DMFPropertySize(100, 100)
+        });
+        var map = window.ChildControls.OfType<ControlMap>().Single();
+        IoCManager.Resolve<MainWindowFocus>().WasShown(_window);
+        if (state != "opening") {
+            _isInFront = true;
+            ChangeFocus(true);
+            Assert.That(PageHasKeyboard, Is.True);
+            if (state == "returning") {
+                _isInFront = false;
+                ChangeFocus(false); // The engine will restore the page when the window returns
+            }
+        }
+
+        _isInFront = osHasFocus; // The window's own focus can change before the engine delivers its event
+        map.SetProperty("focus", "true");
+        if (state != "in front") {
+            _isInFront = true;
+            ChangeFocus(true);
+        }
 
         _browser.OnPageTextInput(true);
         Assert.That(_uiManager.KeyboardFocused, Is.Null);
+        Assert.That(_takesText, Is.False);
 
         ChangeFocus(false);
         ChangeFocus(true);
@@ -267,8 +291,7 @@ public sealed class BrowserKeyboardTests : ContentUnitTest {
 
         foreach (var (type, target, name) in new (Type, object, string)[] {
                      (_uiManager.GetType(), _uiManager, "ClydeOnWindowFocused"),
-                     (typeof(MainWindowFocus), IoCManager.Resolve<MainWindowFocus>(), "OnWindowFocused"),
-                     (typeof(ControlBrowser), _browser, "OnWindowFocused")
+                     (typeof(MainWindowFocus), IoCManager.Resolve<MainWindowFocus>(), "OnWindowFocused")
                  })
             type.GetMethod(name, BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(target, [args]);
     }

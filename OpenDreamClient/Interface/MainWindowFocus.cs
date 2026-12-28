@@ -36,7 +36,7 @@ internal sealed partial class MainWindowFocus {
     /// <summary>The control that gets the keyboard back once its window has the focus</summary>
     private Control? _typing;
 
-    /// <summary>The window where the macros get the keys once it has the focus, whatever had the keyboard there before</summary>
+    /// <summary>The window whose next focus event should leave the keys to the map's macros</summary>
     private IClydeWindow? _macrosGetKeysIn;
 
     /// <summary>The last window that was shown, until one has the focus. Windows brings it to the front by itself.</summary>
@@ -46,6 +46,11 @@ internal sealed partial class MainWindowFocus {
     private (Control Control, Control? Typing)? _afterShown;
 
     private bool _mainHasFocus = true; // As far as the engine has told
+
+    /// <summary>
+    /// Tells browsers which window gained focus and whether a map requested the keys for the macros.
+    /// </summary>
+    public event Action<IClydeWindow, bool>? WindowFocused;
 
     /// <summary>
     /// Call this once the engine's UI is initialized. It gives the keyboard back to what had it in a window that gets the
@@ -109,7 +114,11 @@ internal sealed partial class MainWindowFocus {
         var isMain = window == _clyde.MainWindow;
         _uiManager.ReleaseKeyboardFocus();
         _afterShown = _beingShown != null && _beingShown != window ? (control, typing) : null;
+
+        // Even if the window already reports focus, its event may still be queued. The page would take the keys then.
+        _macrosGetKeysIn = typing == null ? window : null;
         if (isMain ? _mainHasFocus : window.IsFocused) {
+            _typing = null;
             FocusControl(typing);
             return;
         }
@@ -117,7 +126,6 @@ internal sealed partial class MainWindowFocus {
         // Nothing can be typed in a window without the focus. Once the engine hears that this one has it, it gives the
         // keyboard to what had it there before, so it's this control's turn after that.
         _typing = typing;
-        _macrosGetKeysIn = typing == null ? window : null;
 
         var front = _clyde.AllWindows.FirstOrDefault(other => other.IsFocused);
         if (front == null || front == window || window == _beingShown || _afterShown != null)
@@ -214,12 +222,15 @@ internal sealed partial class MainWindowFocus {
             _mainHasFocus = args.Focused;
 
         var afterShown = args.Focused && args.Window == _beingShown ? _afterShown : null;
+        var mapFocused = args.Window == _macrosGetKeysIn;
+        if (args.Focused || mapFocused) // If the window lost focus first, its next activation is for the page again
+            _macrosGetKeysIn = null;
+
         if (args.Focused) {
             _beingShown = null;
             _afterShown = null;
-            if (args.Window == _macrosGetKeysIn)
+            if (mapFocused)
                 _uiManager.ReleaseKeyboardFocus();
-            _macrosGetKeysIn = null;
 
             // If it's another window, the player or the window manager went there instead
             if (_typing is { VisibleInTree: true } typing && typing.Root?.Window == args.Window && args.Window.IsVisible)
@@ -240,5 +251,8 @@ internal sealed partial class MainWindowFocus {
 
         if (afterShown is var (control, typingAfter))
             GiveKeyboard(control, typingAfter);
+
+        if (args.Focused)
+            WindowFocused?.Invoke(args.Window, mapFocused);
     }
 }
