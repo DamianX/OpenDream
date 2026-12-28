@@ -6,9 +6,11 @@ using Moq;
 using NUnit.Framework;
 using OpenDreamClient.Interface;
 using OpenDreamClient.Interface.Controls;
+using OpenDreamClient.Interface.Prompts;
 using OpenDreamShared.Interface.Descriptors;
 using OpenDreamShared.Interface.DMF;
 using Robust.Client.Graphics;
+using Robust.Client.Input;
 using Robust.Client.UserInterface;
 using Robust.Client.UserInterface.Controls;
 using Robust.Client.WebView;
@@ -174,6 +176,32 @@ public sealed class BrowserKeyboardTests : ContentUnitTest {
         Assert.That(PageHasKeyboard, Is.True);
     }
 
+    [Test]
+    public void PromptOpenedImmediatelyAfterBrowseKeepsTheKeyboard() {
+        IoCManager.Resolve<MainWindowFocus>().WasShown(_window);
+        var host = new PromptHostWindow(IoCManager.Resolve<IClyde>().MainWindow);
+        var prompt = new TextPrompt("Title", "Message", "", false, null);
+        host.ShowPrompt(prompt);
+        try {
+            var field = (LineEdit)_uiManager.KeyboardFocused!;
+
+            // Both windows have opened before the engine delivers the popup's focus event.
+            ChangeFocus(true);
+            Assert.That(_uiManager.KeyboardFocused, Is.SameAs(field));
+            ChangeFocus(false);
+            ChangeFocus(true, host.ClydeWindow);
+            _uiManager.GetType().GetMethod("TextEntered")!.Invoke(_uiManager, [new TextEnteredEventArgs("a")]);
+            Assert.That(field.Text, Is.EqualTo("a"));
+
+            ChangeFocus(false, host.ClydeWindow);
+            ChangeFocus(true);
+            Assert.That(PageHasKeyboard, Is.True);
+        } finally {
+            prompt.Dismiss();
+            host.Discard();
+        }
+    }
+
     /// <summary>
     /// What had the focus in the page gets it back with the window. A prompt has the keyboard before the window below hears
     /// that it lost the focus, so typing in a page's text field stopped after one.
@@ -208,11 +236,12 @@ public sealed class BrowserKeyboardTests : ContentUnitTest {
     private bool PageHasKeyboard => _uiManager.KeyboardFocused is WebViewControl page && page.Root?.Window == _window;
 
     /// <summary>In the order the client hears of it: the engine's UI first</summary>
-    private void ChangeFocus(bool focused) {
-        var args = new WindowFocusedEventArgs(focused, _window);
+    private void ChangeFocus(bool focused, IClydeWindow? window = null) {
+        var args = new WindowFocusedEventArgs(focused, window ?? _window);
 
         foreach (var (type, target, name) in new (Type, object, string)[] {
                      (_uiManager.GetType(), _uiManager, "ClydeOnWindowFocused"),
+                     (typeof(MainWindowFocus), IoCManager.Resolve<MainWindowFocus>(), "OnWindowFocused"),
                      (typeof(ControlBrowser), _browser, "OnWindowFocused")
                  })
             type.GetMethod(name, BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(target, [args]);
