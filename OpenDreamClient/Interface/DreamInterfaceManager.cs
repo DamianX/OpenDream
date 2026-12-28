@@ -98,6 +98,7 @@ internal sealed partial class DreamInterfaceManager : IDreamInterfaceManager {
     private string _worldName = string.Empty;
     private readonly List<PromptWindow> _openPrompts = new();
     private View3DMovement _view3DMovement = default!;
+    private KeyPresses _keyPresses = default!;
     private string? _commandProblem; // What the status bar was last told is wrong with a typed command
     private readonly List<PromptHostWindow> _promptHosts = new();
 
@@ -215,6 +216,7 @@ internal sealed partial class DreamInterfaceManager : IDreamInterfaceManager {
         _inputManager.SetInputCommand(OpenDreamKeyFunctions.View3DTurnCounterClockwise,
             InputCmdHandler.FromDelegate(_ => TurnView3D(-1), handle: false));
         _inputManager.FirstChanceOnKeyEvent += NumpadEnterToReturn;
+        _keyPresses = new(_inputManager, _uiManager);
 
         Cursors = new(_clyde);
 
@@ -1484,7 +1486,7 @@ internal sealed partial class DreamInterfaceManager : IDreamInterfaceManager {
     private void LoadDescriptor(ElementDescriptor descriptor) {
         switch (descriptor) {
             case MacroSetDescriptor macroSetDescriptor:
-                InterfaceMacroSet macroSet = new(macroSetDescriptor, _entitySystemManager, _inputManager, _uiManager);
+                InterfaceMacroSet macroSet = new(macroSetDescriptor, _entitySystemManager, _inputManager, _uiManager, _keyPresses);
 
                 MacroSets[macroSet.Id.Value] = macroSet;
                 break;

@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
@@ -6,12 +7,14 @@ using Moq;
 using NUnit.Framework;
 using OpenDreamClient.Interface;
 using OpenDreamClient.Interface.Controls;
+using OpenDreamShared.Dream;
 using OpenDreamShared.Interface.DMF;
 using Robust.Client.Graphics;
 using Robust.Client.Input;
 using Robust.Client.UserInterface;
 using Robust.Client.UserInterface.Controls;
 using Robust.Shared.GameObjects;
+using Robust.Shared.Input;
 using Robust.Shared.IoC;
 using Robust.Shared.Maths;
 using Robust.Shared.Serialization.Manager;
@@ -26,17 +29,13 @@ namespace Content.Tests;
 public sealed class AnyMacroTests : ContentUnitTest {
     public override UnitTestProject Project => UnitTestProject.Client;
 
-    private const string Skin = """
-                                macro "any"
-                                	elem
-                                		name = "Any"
-                                		command = "down [[*]]"
-                                	elem
-                                		name = "Any+UP"
-                                		command = "up [[*]]"
-                                """;
+    private static readonly (string Name, string Command) Any = ("Any", "down [[*]]");
+    private static readonly (string Name, string Command) AnyUp = ("Any+UP", "up [[*]]");
 
     private readonly List<string> _commands = new();
+    private Action<string>? _onCommand;
+    private KeyPresses _keyPresses = default!;
+    private int _macroSetCount;
 #pragma warning disable NUnit1032 // Disposing controls is obsolete
     private LineEdit _textBox = default!;
     private InputLineEdit _input = default!;
@@ -50,19 +49,15 @@ public sealed class AnyMacroTests : ContentUnitTest {
     }
 
     [OneTimeSetUp]
-    public void CreateMacros() {
+    public void CreateTextBoxes() {
         // RobustUnitTest leaves it uninitialized
         IoCManager.Resolve<ISerializationManager>().Initialize();
 
-        var parser = new DMFParser(new DMFLexer(Skin), IoCManager.Resolve<ISerializationManager>());
-        var skin = parser.Interface();
-        Assert.That(parser.Errors, Is.Empty);
-
-        var input = IoCManager.Resolve<IInputManager>();
-        var macros = new InterfaceMacroSet(skin.MacroSetDescriptors.Single(), IoCManager.Resolve<IEntitySystemManager>(), input,
-            IoCManager.Resolve<IUserInterfaceManager>());
-        InterfaceMacroSet.SetActive(input, macros);
-        ((DummyDreamInterfaceManager)IoCManager.Resolve<IDreamInterfaceManager>()).CommandRun += _commands.Add;
+        _keyPresses = new KeyPresses(IoCManager.Resolve<IInputManager>(), IoCManager.Resolve<IUserInterfaceManager>());
+        ((DummyDreamInterfaceManager)IoCManager.Resolve<IDreamInterfaceManager>()).CommandRun += command => {
+            _commands.Add(command);
+            _onCommand?.Invoke(command);
+        };
 
         var window = new Mock<IClydeWindow>();
         window.SetupGet(mock => mock.Size).Returns(new Vector2i(640, 480));
@@ -76,8 +71,11 @@ public sealed class AnyMacroTests : ContentUnitTest {
     }
 
     [SetUp]
-    public void ForgetCommands() {
+    public void Reset() {
+        _onCommand = null;
+        Activate(CreateMacroSet(Any, AnyUp));
         IoCManager.Resolve<IUserInterfaceManager>().ReleaseKeyboardFocus();
+        _input.StopIgnoringHeldKey();
         _input.Text = "";
         _commands.Clear();
     }
@@ -210,6 +208,111 @@ public sealed class AnyMacroTests : ContentUnitTest {
         Down(Keyboard.Key.R);
         Type("r");
         Assert.That(_input.Text, Is.EqualTo(text + "r"));
+    }
+
+    /// <summary>
+    /// The macro runs instead. The number row still types.
+    /// </summary>
+    [TestCase(Keyboard.Key.NumpadNum8, "Numpad8", "8", "")]
+    [TestCase(Keyboard.Key.NumpadNum8, "Numpad8", "8", "a")]
+    [TestCase(Keyboard.Key.NumpadDecimal, "Decimal", ".", "a")]
+    [TestCase(Keyboard.Key.NumpadAdd, "Add", "+", "a")]
+    [TestCase(Keyboard.Key.NumpadSubtract, "Subtract", "-", "a")]
+    [TestCase(Keyboard.Key.NumpadMultiply, "Multiply", "*", "a")]
+    [TestCase(Keyboard.Key.NumpadDivide, "Divide", "/", "a")]
+    public void SentNumpadKeyIsNotTyped(Keyboard.Key key, string name, string character, string text) {
+        Focus(text);
+        Down(key);
+        Type(character);
+        Up(key);
+        Assert.That(_input.Text, Is.EqualTo(text));
+        Assert.That(_commands, Is.EqualTo(new[] { "down " + name, "up " + name }));
+
+        Down(Keyboard.Key.Num8);
+        Type("8");
+        Assert.That(_input.Text, Is.EqualTo(text + "8"));
+    }
+
+    [TestCase("NUMPAD8", "")]
+    [TestCase("NUMPAD8+UP", "8")]
+    [TestCase("Any+UP", "8")]
+    public void NumpadKeyIsTypedUnlessMacroRunsOnPress(string macroName, string expected) {
+        var macros = CreateMacroSet((macroName, "x"));
+        Activate(macros);
+        Focus("");
+        Down(Keyboard.Key.NumpadNum8);
+
+        // Tests have no window that tells the text box of the bindings on a key
+        if (macros.Macros.Values.Single().Binding is { } binding) {
+            var macroSets = IoCManager.Resolve<IDreamInterfaceManager>().MacroSets;
+            var args = new GUIBoundKeyEventArgs(binding.Function, BoundKeyState.Down, default, false, default, default);
+            macroSets["test"] = macros;
+            typeof(InputLineEdit).GetMethod("KeyBindDown", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(_input, [args]);
+            macroSets.Clear();
+        }
+
+        Type("8");
+        Up(Keyboard.Key.NumpadNum8);
+        Assert.That(_input.Text, Is.EqualTo(expected));
+    }
+
+    /// <summary>
+    /// The backslash in quotes would escape the closing one
+    /// </summary>
+    [TestCase("[[*]]", Keyboard.Key.BackSlash, "\\")]
+    [TestCase("\"[[*]]\"", Keyboard.Key.BackSlash, "\\")]
+    [TestCase("\"[[*]]\"", Keyboard.Key.Apostrophe, "'")]
+    [TestCase("\"[[*]]\"", Keyboard.Key.W, "W")]
+    public void VerbGetsKey(string argument, Keyboard.Key key, string expected) {
+        Activate(CreateMacroSet(("Any", $"down {argument}")));
+        Down(key);
+        Up(key);
+
+        VerbSystem.VerbArg[] arguments = [new() { Name = "key", Types = DreamValueType.Text }];
+        Assert.That(CommandArguments.TryParse(_commands.Single()["down ".Length..], arguments, false, out var values, out _));
+        Assert.That(values, Is.EqualTo(new[] { expected }));
+    }
+
+    /// <summary>
+    /// A macro can move the focus before the other macros on its key hear of the press
+    /// </summary>
+    [Test]
+    public void ReleaseIsSentAfterMacroMovesFocus([Values] bool anyFirst, [Values] bool changesMacroSet) {
+        var explicitUp = ("W+UP", "up explicit-W");
+        Activate(anyFirst ? CreateMacroSet(Any, AnyUp, explicitUp) : CreateMacroSet(explicitUp, AnyUp, Any));
+        var otherMacroSet = CreateMacroSet(AnyUp, explicitUp);
+        _onCommand = command => {
+            if (!command.StartsWith("down"))
+                return;
+
+            _input.GrabKeyboardFocus();
+            if (changesMacroSet)
+                Activate(otherMacroSet);
+        };
+
+        Down(Keyboard.Key.W);
+        Up(Keyboard.Key.W);
+        Assert.That(_commands, Is.EquivalentTo(new[] { "down W", "up W", "up explicit-W" }));
+    }
+
+    private InterfaceMacroSet CreateMacroSet(params (string Name, string Command)[] macros) {
+        // Macros stay bound, so those of each test go by another name
+        var skin = $"macro \"test{_macroSetCount++}\"\n" + string.Concat(macros.Select(macro =>
+            $"\telem\n\t\tname = \"{macro.Name}\"\n\t\tcommand = \"{macro.Command.Replace("\"", "\\\"")}\"\n"));
+        var parser = new DMFParser(new DMFLexer(skin), IoCManager.Resolve<ISerializationManager>());
+        var descriptor = parser.Interface().MacroSetDescriptors.Single();
+        Assert.That(parser.Errors, Is.Empty);
+
+        return new InterfaceMacroSet(descriptor, IoCManager.Resolve<IEntitySystemManager>(), IoCManager.Resolve<IInputManager>(),
+            IoCManager.Resolve<IUserInterfaceManager>(), _keyPresses);
+    }
+
+    private static void Activate(InterfaceMacroSet macros) => InterfaceMacroSet.SetActive(IoCManager.Resolve<IInputManager>(), macros);
+
+    private void Focus(string text) {
+        _input.Text = text;
+        _input.GrabKeyboardFocus();
+        _input.CursorPosition = text.Length;
     }
 
     private void Type(string text) {

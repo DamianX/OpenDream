@@ -19,15 +19,17 @@ public sealed class InterfaceMacroSet : InterfaceElement {
     private readonly IEntitySystemManager _entitySystemManager;
     private readonly IInputCmdContext _inputContext;
     private readonly IUserInterfaceManager _uiManager;
+    private readonly KeyPresses _keyPresses;
 
     private readonly string _inputContextName;
 
     private readonly ISawmill _sawmill = Logger.GetSawmill("opendream.macroset");
 
-    public InterfaceMacroSet(MacroSetDescriptor descriptor, IEntitySystemManager entitySystemManager, IInputManager inputManager, IUserInterfaceManager uiManager) : base(descriptor) {
+    public InterfaceMacroSet(MacroSetDescriptor descriptor, IEntitySystemManager entitySystemManager, IInputManager inputManager, IUserInterfaceManager uiManager, KeyPresses keyPresses) : base(descriptor) {
         _inputManager = inputManager;
         _entitySystemManager = entitySystemManager;
         _uiManager = uiManager;
+        _keyPresses = keyPresses;
 
         _inputContextName = $"{InputContextPrefix}{ElementDescriptor.Id}";
         if (inputManager.Contexts.TryGetContext(_inputContextName, out var existingContext)) {
@@ -45,7 +47,7 @@ public sealed class InterfaceMacroSet : InterfaceElement {
         if (descriptor is not MacroDescriptor macroDescriptor)
             throw new ArgumentException($"Attempted to add a {descriptor} to a macro set", nameof(descriptor));
 
-        Macros.Add(macroDescriptor.Id.AsRaw(), new InterfaceMacro(_inputContextName, macroDescriptor, _entitySystemManager, _inputManager, _inputContext, _uiManager));
+        Macros.Add(macroDescriptor.Id.AsRaw(), new InterfaceMacro(_inputContextName, macroDescriptor, _entitySystemManager, _inputManager, _inputContext, _uiManager, _keyPresses));
     }
 
     /// <summary>
@@ -71,6 +73,53 @@ public sealed class InterfaceMacroSet : InterfaceElement {
             // RT's default input context, ensure things like buttons still work
             inputManager.Contexts.SetActiveContext("common");
         }
+    }
+}
+
+/// <summary>
+/// Remembers where the focus was when each key was pressed. A key's macros can move it, so all of them go by this, and so
+/// do those of its release. Has to be made before the macros, to hear of a key first.
+/// </summary>
+public sealed class KeyPresses {
+    private enum Focus {
+        /// <summary>The map, or anything else that doesn't take keys</summary>
+        None,
+        /// <summary>An INPUT control that has nothing to do with the key</summary>
+        FreeInput,
+        Input,
+        Other
+    }
+
+    private readonly Dictionary<Key, Focus> _presses = new();
+    private readonly IUserInterfaceManager _uiManager;
+
+    public KeyPresses(IInputManager inputManager, IUserInterfaceManager uiManager) {
+        _uiManager = uiManager;
+        inputManager.FirstChanceOnKeyEvent += OnKeyEvent;
+    }
+
+    /// <summary>
+    /// Whether a text box or a page got the last press of a key, instead of the macros
+    /// </summary>
+    /// <param name="key">The key</param>
+    /// <param name="worksWhileTyping">Whether the macro runs while the player types in an INPUT control</param>
+    public bool WasTyped(Key key, bool worksWhileTyping) {
+        return _presses.GetValueOrDefault(key) switch {
+            Focus.None or Focus.FreeInput => false,
+            Focus.Input => !worksWhileTyping,
+            _ => true
+        };
+    }
+
+    private void OnKeyEvent(KeyEventArgs args, KeyEventType type) {
+        if (type != KeyEventType.Down)
+            return;
+
+        _presses[args.Key] = _uiManager.KeyboardFocused switch {
+            null => Focus.None,
+            InputLineEdit input => InterfaceMacro.IsFreeIn(input, args.Key) ? Focus.FreeInput : Focus.Input,
+            _ => Focus.Other
+        };
     }
 }
 
@@ -257,6 +306,14 @@ public struct ParsedKeybind {
             Keyboard.Key.Apostrophe or Keyboard.Key.Equal or Keyboard.Key.Minus;
     }
 
+    /// <summary>
+    /// Whether a key of the numpad types a character. In BYOND it doesn't if a macro runs on the press.
+    /// </summary>
+    public static bool IsNumpadCharacter(Key key) {
+        return key is (>= Keyboard.Key.NumpadNum0 and <= Keyboard.Key.NumpadNum9) or Keyboard.Key.NumpadDecimal or
+            Keyboard.Key.NumpadAdd or Keyboard.Key.NumpadSubtract or Keyboard.Key.NumpadMultiply or Keyboard.Key.NumpadDivide;
+    }
+
     public static ParsedKeybind Parse(string keybind) {
         ParsedKeybind parsed = new ParsedKeybind();
 
@@ -341,20 +398,20 @@ public sealed class InterfaceMacro : InterfaceElement {
     private readonly IUserInterfaceManager _uiManager;
     private readonly IInputCmdContext _inputContext;
     private readonly IInputManager _inputManager;
+    private readonly KeyPresses _keyPresses;
 
     private readonly bool _isRepeating;
     private readonly bool _isRelease;
     private readonly bool _isAny;
 
-    private bool _wasTyped; // Whether a text box got the last press of a +UP macro's key
-    private readonly HashSet<Key> _typedKeys = new(); // The same for ANY+UP: every key whose last press a text box got
     private InputLineEdit? _inputIgnoringKey; // The one that the last key doesn't type in, as an ANY macro ran
 
-    public InterfaceMacro(string contextName, MacroDescriptor descriptor, IEntitySystemManager entitySystemManager, IInputManager inputManager, IInputCmdContext inputContext, IUserInterfaceManager uiManager) : base(descriptor) {
+    public InterfaceMacro(string contextName, MacroDescriptor descriptor, IEntitySystemManager entitySystemManager, IInputManager inputManager, IInputCmdContext inputContext, IUserInterfaceManager uiManager, KeyPresses keyPresses) : base(descriptor) {
         _entitySystemManager = entitySystemManager;
         _uiManager = uiManager;
         _inputContext = inputContext;
         _inputManager = inputManager;
+        _keyPresses = keyPresses;
 
         BoundKeyFunction function = new BoundKeyFunction($"{contextName}_{Id}");
         ParsedKeybind parsedKeybind;
@@ -390,8 +447,6 @@ public sealed class InterfaceMacro : InterfaceElement {
         inputContext.AddFunction(function);
         Binding = inputManager.RegisterBinding(in binding);
         WorksWhileTyping = !parsedKeybind.TypesInInput;
-        if (_isRelease)
-            inputManager.FirstChanceOnKeyEvent += RememberWhoGotPress;
         inputManager.SetInputCommand(function, InputCmdHandler.FromDelegate(OnMacroPress, OnMacroRelease, outsidePrediction: false));
     }
 
@@ -404,7 +459,7 @@ public sealed class InterfaceMacro : InterfaceElement {
     }
 
     /// <summary>Whether a key has nothing to do in an INPUT control as long as that's empty or only waits for typing</summary>
-    private static bool IsFreeIn(InputLineEdit input, Key key) {
+    internal static bool IsFreeIn(InputLineEdit input, Key key) {
         return (input.IsWaiting || input.Text.Length == 0) && !ParsedKeybind.IsCharacter(key);
     }
 
@@ -419,28 +474,17 @@ public sealed class InterfaceMacro : InterfaceElement {
         if (type == KeyEventType.Down) {
             _inputIgnoringKey?.StopIgnoringHeldKey();
             _inputIgnoringKey = null;
-
-            // don't trigger  macros if we're typing somewhere
-            // Ideally this would be way more robust and would instead go through the RT keybind pipeline, most importantly passing through control.KeyBindDown.
-            // However, currently it all seems to be internal, protected or protected internal so no luck.
-            bool typed = GoesToTextBox(!ParsedKeybind.Types(args.Key, false, false) ||
-                                       (_uiManager.KeyboardFocused is InputLineEdit focused && IsFreeIn(focused, args.Key)));
-
-            if (_isRelease) {
-                // A release goes where its press went, as a prompt may open or close in between
-                if (typed)
-                    _typedKeys.Add(args.Key);
-                else
-                    _typedKeys.Remove(args.Key);
-                return;
-            }
-
-            if (typed)
-                return;
-        } else if (type != KeyEventType.Up || !_isRelease || _typedKeys.Remove(args.Key)) {
-            return;
         }
 
+        if (type != (_isRelease ? KeyEventType.Up : KeyEventType.Down))
+            return;
+
+        // don't trigger  macros if we're typing somewhere
+        // Ideally this would be way more robust and would instead go through the RT keybind pipeline, most importantly passing through control.KeyBindDown.
+        // However, currently it all seems to be internal, protected or protected internal so no luck.
+        // A release goes where its press went, as a prompt may open or close in between.
+        if (_keyPresses.WasTyped(args.Key, worksWhileTyping: !ParsedKeybind.Types(args.Key, false, false)))
+            return;
         if (_inputManager.Contexts.ActiveContext != _inputContext) // don't trigger macro if we're not in the right context / macro set
             return;
         if (string.IsNullOrEmpty(Command))
@@ -451,29 +495,17 @@ public sealed class InterfaceMacro : InterfaceElement {
             return;
 
         // These aren't bound to anything, so the text box doesn't see that a macro runs instead of typing.
-        // On Windows, the numpad types a character by its code once Alt is let go.
+        // With Alt held, Windows makes a character of the numpad's digits once Alt is let go.
         if (!_isRelease && _uiManager.KeyboardFocused is InputLineEdit input &&
-            (args.Key == Keyboard.Key.Space || (args.Alt && args.Key is >= Keyboard.Key.NumpadNum0 and <= Keyboard.Key.NumpadNum9))) {
+            (args.Key == Keyboard.Key.Space || ParsedKeybind.IsNumpadCharacter(args.Key))) {
             input.IgnoreHeldKey();
             _inputIgnoringKey = input;
         }
 
-        string command = Command.Replace("[[*]]", keyName);
+        // In quotes, the backslash key's name would escape the closing one
+        string command = Command.Replace("\"[[*]]\"", $"\"{keyName.Replace("\\", @"\\")}\"").Replace("[[*]]", keyName);
         InterfaceManager.RunCommand(command);
         // args.Handle() omitted on purpose, in BYOND both the "specific" keybind and the ANY keybind are triggered
-    }
-
-    /// <summary>
-    /// A release always reaches the macro, also when the press was typed in a text box. Whether it was has to be known
-    /// before the key's other macros run, as those can move the focus.
-    /// </summary>
-    private void RememberWhoGotPress(KeyEventArgs args, KeyEventType type) {
-        if (type == KeyEventType.Down && args.Key == Binding?.BaseKey)
-            _wasTyped = GoesToTextBox(_uiManager.KeyboardFocused is InputLineEdit input && WorksIn(input));
-    }
-
-    private bool GoesToTextBox(bool worksWhileTyping) {
-        return _uiManager.KeyboardFocused is { } focused && !(focused is InputLineEdit && worksWhileTyping);
     }
 
     private void OnMacroPress(ICommonSession? session) {
@@ -490,7 +522,7 @@ public sealed class InterfaceMacro : InterfaceElement {
 
         if (_isRepeating) {
             InterfaceManager.StopRepeatingCommand(Command);
-        } else if (_isRelease && !_wasTyped) {
+        } else if (_isRelease && !_keyPresses.WasTyped(Binding!.BaseKey, WorksWhileTyping)) { // This runs also if the press was typed
             InterfaceManager.RunCommand(Command);
         }
     }

@@ -248,8 +248,9 @@ internal sealed partial class InputLineEdit : LineEdit {
             if (macro != null) {
                 // Not marked as handled, as the key can have a +UP macro too
                 if (macro.WorksIn(this)) {
-                    if (macro is { IsRelease: false, WorksWhileTyping: false, Binding.BaseKey: Keyboard.Key.Space })
-                        IgnoreHeldKey(); // The macro runs instead of typing a space
+                    if (macro is { IsRelease: false, Binding: { } macroBinding } &&
+                        ((macroBinding.BaseKey == Keyboard.Key.Space && !macro.WorksWhileTyping) || ParsedKeybind.IsNumpadCharacter(macroBinding.BaseKey)))
+                        IgnoreHeldKey(); // The macro runs instead of typing a character
 
                     _inputManager.ViewportKeyEvent(this, args);
                 }
