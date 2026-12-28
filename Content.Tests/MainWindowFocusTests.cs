@@ -314,7 +314,7 @@ public sealed class MainWindowFocusTests : ContentUnitTest {
     /// A window that opens takes the focus a moment later, and then gives it to what the game asked for since
     /// </summary>
     [Test]
-    public void ControlGetsTheFocusFromAPopupThatOpenedJustBefore([Values] bool typing, [Values] bool opensAnother) {
+    public void ControlGetsTheFocusFromAPopupThatOpenedJustBefore([Values] bool typing, [Values] bool opensAnother, [Values] bool earlierPopup) {
         var focus = IoCManager.Resolve<MainWindowFocus>();
         var uiManager = IoCManager.Resolve<IUserInterfaceManager>();
         var realClyde = IoCManager.Resolve<IClyde>();
@@ -336,6 +336,10 @@ public sealed class MainWindowFocusTests : ContentUnitTest {
             root.AddChild(textBox);
             root.AddChild(map);
             _isFocused = false;
+            var earlier = CreateMock("earlier");
+            earlier.SetupGet(w => w.IsFocused).Returns(false);
+            if (earlierPopup)
+                focus.Show(earlier.Object);
             focus.Show(popup);
             focus.GiveKeyboard(typing ? textBox : map, typing ? textBox : null);
             if (opensAnother)
@@ -344,6 +348,11 @@ public sealed class MainWindowFocusTests : ContentUnitTest {
 
             _isFocused = true;
             ChangeFocus(mainWindow.Object, false);
+            if (earlierPopup) {
+                ChangeFocus(earlier.Object, true);
+                ChangeFocus(earlier.Object, false);
+                Assert.That(_steps, Is.Empty);
+            }
             ChangeFocus(popup, true);
             Assert.That(_steps, Is.EqualTo(opensAnother ? [] : new[] { "show step", "hide step" }));
 
@@ -372,6 +381,8 @@ public sealed class MainWindowFocusTests : ContentUnitTest {
     [TestCase("other program", new string[0])]
     [TestCase("popup is being shown", new string[0])]
     [TestCase("popup is hidden", new string[0])]
+    [TestCase("another popup was hidden", new[] { "hide popup", "show popup" })]
+    [TestCase("another popup was closed", new[] { "hide popup", "show popup" })]
     public void ControlThatGetsTheFocusBringsItsPopupForward(string front, string[] steps) {
         var focus = IoCManager.Resolve<MainWindowFocus>();
         var uiManager = IoCManager.Resolve<IUserInterfaceManager>();
@@ -398,6 +409,14 @@ public sealed class MainWindowFocusTests : ContentUnitTest {
                 focus.Show(popup);
             if (front != "popup is being shown")
                 ChangeFocus(mainWindow, true);
+            if (front is "another popup was hidden" or "another popup was closed") {
+                var other = OpenPopup();
+                focus.WasShown(other.CreateWindow().ClydeWindow);
+                if (front == "another popup was hidden")
+                    other.SetProperty("is-visible", "false");
+                else
+                    other.CloseChildWindow();
+            }
             _steps.Clear();
 
             focus.GiveKeyboard(textBox, textBox);

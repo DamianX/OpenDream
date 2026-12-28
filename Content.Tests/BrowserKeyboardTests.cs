@@ -227,6 +227,94 @@ public sealed class BrowserKeyboardTests : ContentUnitTest {
     }
 
     [Test]
+    public void EarlierPopupCannotCancelFocusInTheNextPopup([Values] bool typing, [Values] bool osHasFocus) {
+        var focus = IoCManager.Resolve<MainWindowFocus>();
+        var (firstPage, first) = Open();
+        try {
+            var field = new LineEdit();
+            var map = new Control();
+            var root = _uiManager.GetWindowRoot(_window)!;
+            root.AddChild(field);
+            root.AddChild(map);
+
+            // The second popup was used before. The engine will restore the page when it gets focus again.
+            ChangeFocus(true);
+            ChangeFocus(false);
+            focus.WasShown(first);
+            focus.WasShown(_window);
+            _isInFront = osHasFocus; // Both focus events can already be queued
+            focus.GiveKeyboard(typing ? field : map, typing ? field : null);
+            Mock.Get(first).SetupGet(w => w.IsFocused).Returns(false);
+            _isInFront = true; // Clyde has processed both activations by the time it dispatches the first
+            ChangeFocus(true, first);
+            ChangeFocus(false, first);
+            ChangeFocus(true);
+
+            if (typing)
+                Assert.That(_uiManager.KeyboardFocused, Is.SameAs(field));
+            else
+                Assert.That(_uiManager.KeyboardFocused, Is.Null);
+        } finally {
+            firstPage.Shutdown();
+            _uiManager.DestroyWindowRoot(first);
+        }
+    }
+
+    [Test]
+    public void PlayerCanActivateTheFirstOfTwoBackgroundPopups([Values] bool requestFocus) {
+        var focus = IoCManager.Resolve<MainWindowFocus>();
+        var (secondPage, second) = Open();
+        try {
+            Mock.Get(second).SetupGet(w => w.IsFocused).Returns(false);
+            focus.WasShown(_window);
+            focus.WasShown(second);
+            if (requestFocus) {
+                var field = new LineEdit();
+                _uiManager.GetWindowRoot(second)!.AddChild(field);
+                focus.GiveKeyboard(field, field);
+            }
+
+            // Neither popup got focus on opening. The player chose the first one on returning to the game.
+            _isInFront = true;
+            ChangeFocus(true);
+            Assert.That(PageHasKeyboard, Is.True);
+        } finally {
+            secondPage.Shutdown();
+            _uiManager.DestroyWindowRoot(second);
+        }
+    }
+
+    [Test]
+    public void HidingPopupCancelsItsPendingFocusRequest([Values] bool typing) {
+        var focus = IoCManager.Resolve<MainWindowFocus>();
+        var field = new LineEdit();
+        _uiManager.GetWindowRoot(_window)!.AddChild(field);
+        Mock.Get(_window).SetupProperty(w => w.IsVisible, true);
+        focus.WasShown(_window);
+        focus.GiveKeyboard(field, typing ? field : null);
+        focus.Hide(_window);
+        focus.Show(_window);
+        _isInFront = true;
+        ChangeFocus(true);
+        Assert.That(PageHasKeyboard, Is.True);
+    }
+
+    [Test]
+    public void SwitchingToAnUnrelatedWindowCancelsPendingFocus() {
+        var focus = IoCManager.Resolve<MainWindowFocus>();
+        var field = new LineEdit();
+        _uiManager.GetWindowRoot(_window)!.AddChild(field);
+        focus.WasShown(_window);
+        focus.GiveKeyboard(field, field);
+
+        var main = _uiManager.RootControl.Window;
+        ChangeFocus(true, main);
+        ChangeFocus(false, main);
+        ChangeFocus(true);
+        Assert.That(PageHasKeyboard, Is.True);
+    }
+
+    [Test]
     public void PromptOpenedImmediatelyAfterBrowseKeepsTheKeyboard() {
         IoCManager.Resolve<MainWindowFocus>().WasShown(_window);
         var host = new PromptHostWindow(IoCManager.Resolve<IClyde>().MainWindow);

@@ -39,7 +39,7 @@ internal sealed partial class MainWindowFocus {
     /// <summary>The window whose next focus event should leave the keys to the map's macros</summary>
     private IClydeWindow? _macrosGetKeysIn;
 
-    /// <summary>The last window that was shown, until one has the focus. Windows brings it to the front by itself.</summary>
+    /// <summary>The last window shown, while we wait for its focus event.</summary>
     private IClydeWindow? _beingShown;
 
     /// <summary>What the game gave the keyboard to after it showed that window, which is yet to take it</summary>
@@ -115,9 +115,9 @@ internal sealed partial class MainWindowFocus {
         _uiManager.ReleaseKeyboardFocus();
         _afterShown = _beingShown != null && _beingShown != window ? (control, typing) : null;
 
-        // Even if the window already reports focus, its event may still be queued. The page would take the keys then.
+        // A newly shown window can report focus while the engine still has earlier windows' events to deliver.
         _macrosGetKeysIn = typing == null ? window : null;
-        if (isMain ? _mainHasFocus : window.IsFocused) {
+        if (window != _beingShown && (isMain ? _mainHasFocus : window.IsFocused)) {
             _typing = null;
             FocusControl(typing);
             return;
@@ -202,6 +202,20 @@ internal sealed partial class MainWindowFocus {
     }
 
     private void TakeFrom(IClydeWindow? window) {
+        if (window == null)
+            return;
+
+        // A popup can be hidden or closed without ever getting focus, e.g. while the game is in the background.
+        if (window == _beingShown) {
+            _beingShown = null;
+            _afterShown = null;
+        }
+
+        if (_typing?.Root?.Window == window)
+            _typing = null;
+        if (_macrosGetKeysIn == window)
+            _macrosGetKeysIn = null;
+
         // Not if the player is in another program: that one has to stay in front
         if (window is { IsVisible: true, IsFocused: true } && _steppingWindow?.ClydeWindow is { } steppingWindow) {
             steppingWindow.Title = _clyde.MainWindow.Title; // Screen readers may say it
@@ -220,6 +234,13 @@ internal sealed partial class MainWindowFocus {
 
         if (args.Window == _clyde.MainWindow)
             _mainHasFocus = args.Focused;
+
+        // Clyde updates IsFocused before delivering the queued events. If the last popup already has focus,
+        // an earlier window's activation mustn't cancel what the game requested after showing it.
+        var keyboardRequested = _afterShown != null || _typing != null || _macrosGetKeysIn != null;
+        if (args.Focused && keyboardRequested && args.Window != _beingShown &&
+            _beingShown is { IsDisposed: false, IsVisible: true, IsFocused: true })
+            return;
 
         var afterShown = args.Focused && args.Window == _beingShown ? _afterShown : null;
         var mapFocused = args.Window == _macrosGetKeysIn;
