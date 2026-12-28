@@ -427,14 +427,74 @@ public sealed class MainWindowFocusTests : ContentUnitTest {
             Assert.That(_steps, Is.EqualTo(steps));
             Assert.That(uiManager.KeyboardFocused, Is.EqualTo(front == "popup" ? textBox : null));
 
+            // The engine gives it back to what had it there before, also if the popup had the focus already but not its event
             uiManager.ReleaseKeyboardFocus();
             ChangeFocus(popup, true);
-            Assert.That(uiManager.KeyboardFocused, Is.EqualTo(front is "popup" or "popup is hidden" ? null : textBox));
+            Assert.That(uiManager.KeyboardFocused, Is.EqualTo(front == "popup is hidden" ? null : textBox));
         } finally {
             focus.IsWindows = isWindows;
             uiManager.ReleaseKeyboardFocus();
             ChangeFocus(mainWindow, true);
             uiManager.DestroyWindowRoot(popup);
+            SetField(typeof(MainWindowFocus), focus, "_clyde", realClyde);
+        }
+    }
+
+    /// <summary>
+    /// The window that was asked for first still takes the focus a moment later
+    /// </summary>
+    [Test]
+    public void LastOfTwoRequestsGetsTheFocus([Values] bool popupLast) {
+        var focus = IoCManager.Resolve<MainWindowFocus>();
+        var uiManager = IoCManager.Resolve<IUserInterfaceManager>();
+        var realClyde = IoCManager.Resolve<IClyde>();
+        var isWindows = focus.IsWindows;
+        var mainMock = CreateMock("main");
+        var popupMock = CreateMock("popup");
+        var mainWindow = mainMock.Object;
+        var popup = popupMock.Object;
+        mainWindow.IsVisible = popup.IsVisible = true;
+        var (first, last) = popupLast ? (mainWindow, popup) : (popup, mainWindow);
+        var front = last;
+        mainMock.SetupGet(mock => mock.IsFocused).Returns(() => front == mainWindow);
+        popupMock.SetupGet(mock => mock.IsFocused).Returns(() => front == popup);
+
+        var clyde = new Mock<IClyde>();
+        clyde.SetupGet(mock => mock.AllWindows).Returns([mainWindow, popup]);
+        clyde.SetupGet(mock => mock.MainWindow).Returns(mainWindow);
+        SetField(typeof(MainWindowFocus), focus, "_clyde", clyde.Object);
+        var mainRoot = uiManager.CreateWindowRoot(mainWindow);
+        var popupRoot = uiManager.CreateWindowRoot(popup);
+
+        try {
+            focus.IsWindows = true;
+            var mainField = new LineEdit();
+            var popupField = new LineEdit();
+            mainRoot.AddChild(mainField);
+            popupRoot.AddChild(popupField);
+            ChangeFocus(mainWindow, !popupLast);
+            ChangeFocus(last, true);
+
+            var (firstField, lastField) = popupLast ? (mainField, popupField) : (popupField, mainField);
+            focus.GiveKeyboard(firstField, firstField);
+            focus.GiveKeyboard(lastField, lastField);
+            _steps.Clear();
+            front = first;
+            ChangeFocus(last, false);
+            ChangeFocus(first, true);
+            Assert.That(_steps, Is.EqualTo(popupLast ? new[] { "hide popup", "show popup" } : new[] { "show step", "hide step" }));
+
+            uiManager.ReleaseKeyboardFocus();
+            front = last;
+            ChangeFocus(first, false);
+            ChangeFocus(last, true);
+            Assert.That(uiManager.KeyboardFocused, Is.SameAs(lastField));
+        } finally {
+            ChangeFocus(mainWindow, true);
+            focus.IsWindows = isWindows;
+            uiManager.ReleaseKeyboardFocus();
+            uiManager.DestroyWindowRoot(popup);
+            uiManager.DestroyWindowRoot(mainWindow);
             SetField(typeof(MainWindowFocus), focus, "_clyde", realClyde);
         }
     }

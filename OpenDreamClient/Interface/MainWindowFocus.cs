@@ -3,6 +3,7 @@ using OpenDreamClient.Interface.Controls;
 using Robust.Client.Graphics;
 using Robust.Client.UserInterface;
 using Robust.Client.UserInterface.Controls;
+using Robust.Shared.Timing;
 
 namespace OpenDreamClient.Interface;
 
@@ -21,6 +22,7 @@ namespace OpenDreamClient.Interface;
 internal sealed partial class MainWindowFocus {
     [Dependency] private IClyde _clyde = default!;
     [Dependency] private IUserInterfaceManager _uiManager = default!;
+    [Dependency] private IGameTiming _timing = default!;
 
     /// <summary>Whether this is needed. Elsewhere the window manager picks the next window, by other rules.</summary>
     internal bool IsWindows = Environment.NewLine == "\r\n"; // The sandbox allows no better way to tell
@@ -36,11 +38,25 @@ internal sealed partial class MainWindowFocus {
     /// <summary>The control that gets the keyboard back once its window has the focus</summary>
     private Control? _typing;
 
+    /// <summary>
+    /// Whether that control already has it. The window's focus event can still come after that, and the engine then gives the
+    /// keyboard back to what had it there before.
+    /// </summary>
+    private bool _isTyping;
+
     /// <summary>The window whose next focus event should leave the keys to the map's macros</summary>
     private IClydeWindow? _macrosGetKeysIn;
 
     /// <summary>The last window shown, while we wait for its focus event.</summary>
     private IClydeWindow? _beingShown;
+
+    private TimeSpan _shownAt;
+
+    /// <summary>
+    /// <see cref="_beingShown"/>, unless that was too long ago for it to still take the focus by itself. The player is in
+    /// another program then, or the window manager left the window behind.
+    /// </summary>
+    private IClydeWindow? Opening => _timing.RealTime - _shownAt < TimeSpan.FromSeconds(3) ? _beingShown : null;
 
     /// <summary>What the game gave the keyboard to after it showed that window, which is yet to take it</summary>
     private (Control Control, Control? Typing)? _afterShown;
@@ -88,7 +104,10 @@ internal sealed partial class MainWindowFocus {
     /// </summary>
     public void WasShown(IClydeWindow? window) {
         _beingShown = window;
+        _shownAt = _timing.RealTime;
         _afterShown = null;
+        if (_isTyping)
+            _typing = null;
     }
 
     /// <summary>
@@ -112,40 +131,48 @@ internal sealed partial class MainWindowFocus {
             return;
 
         var isMain = window == _clyde.MainWindow;
+        var opening = Opening;
         // A newly shown window can report focus while the engine still has earlier windows' events to deliver.
-        var hasFocus = window != _beingShown && (isMain ? _mainHasFocus : window.IsFocused);
+        var hasFocus = window != opening && (isMain ? _mainHasFocus : window.IsFocused);
 
         // If the window won't come to the front by itself, the player goes on typing where they are until they turn to it.
-        // The macros don't need its window in front to get the keys.
+        // That's also so if it's about to lose the focus to a new window. The macros don't need it in front to get the keys.
+        if (typing != null && !CanBringForward(isMain) && opening != null)
+            hasFocus = false;
         if (typing == null || hasFocus || CanBringForward(isMain))
             _uiManager.ReleaseKeyboardFocus();
 
-        _afterShown = _beingShown != null && _beingShown != window ? (control, typing) : null;
+        _afterShown = opening != null && opening != window ? (control, typing) : null;
 
+        // Nothing can be typed in a window without the focus. Once the engine hears that this one has it, it gives the
+        // keyboard to what had it there before, so it's this control's turn after that.
         _macrosGetKeysIn = typing == null ? window : null;
+        _typing = typing;
+        _isTyping = hasFocus;
         if (hasFocus) {
-            _typing = null;
             FocusControl(typing);
             return;
         }
 
-        // Nothing can be typed in a window without the focus. Once the engine hears that this one has it, it gives the
-        // keyboard to what had it there before, so it's this control's turn after that.
-        _typing = typing;
-
         var front = _clyde.AllWindows.FirstOrDefault(other => other.IsFocused);
-        if (front == null || front == window || window == _beingShown || _afterShown != null)
+        if (front == null || front == window || window == opening || _afterShown != null)
+            return;
+
+        if (!CanBringForward(isMain))
             return;
 
         if (isMain) {
             TakeFrom(front);
             GiveToMain();
-        } else if (CanBringForward(isMain)) {
+        } else {
             // Windows brings a window that's shown to the front. It has no time to disappear from the screen. The main
             // window can't do this, as every other window is one of its own and would go with it.
             window.IsVisible = false;
             window.IsVisible = true;
         }
+
+        _beingShown = window;
+        _shownAt = _timing.RealTime;
     }
 
     /// <summary>
@@ -189,8 +216,10 @@ internal sealed partial class MainWindowFocus {
             return;
         }
 
-        // The engine would do this, but the prompt took the keyboard before it heard that the window below lost the focus
-        _typing = state.Typing;
+        // The engine would do this, but the prompt took the keyboard before it heard that the window below lost the focus.
+        // If the game has asked for another control there since, that one gets it.
+        if (_macrosGetKeysIn != state.Below && _typing?.Root?.Window != state.Below)
+            _typing = state.Typing;
         window.IsVisible = false;
     }
 
@@ -246,28 +275,32 @@ internal sealed partial class MainWindowFocus {
         if (args.Window == _clyde.MainWindow)
             _mainHasFocus = args.Focused;
 
-        // Clyde updates IsFocused before delivering the queued events. If the last popup already has focus,
-        // an earlier window's activation mustn't cancel what the game requested after showing it.
-        var keyboardRequested = _afterShown != null || _typing != null || _macrosGetKeysIn != null;
-        if (args.Focused && keyboardRequested && args.Window != _beingShown &&
-            _beingShown is { IsDisposed: false, IsVisible: true, IsFocused: true })
-            return;
+        // If several windows were shown at once, each has the focus for a moment. That mustn't cancel what the game requested
+        // after showing the last of them, which has yet to get it.
+        var opening = Opening;
+        var isRequested = _afterShown != null || _typing != null || _macrosGetKeysIn != null;
+        var isBeforeOpening = args.Focused && isRequested && args.Window != opening && opening is { IsDisposed: false, IsVisible: true };
 
-        var afterShown = args.Focused && args.Window == _beingShown ? _afterShown : null;
+        var afterShown = args.Focused && args.Window == opening ? _afterShown : null;
         var mapFocused = args.Window == _macrosGetKeysIn;
-        if (args.Focused || mapFocused) // If the window lost focus first, its next activation is for the page again
+        if (args.Focused ? !isBeforeOpening : mapFocused) // If the window lost focus first, its next activation is for the page again
             _macrosGetKeysIn = null;
+        if (!args.Focused && _isTyping && _typing?.Root?.Window == args.Window)
+            _typing = null;
 
         if (args.Focused) {
-            _beingShown = null;
-            _afterShown = null;
             if (mapFocused)
                 _uiManager.ReleaseKeyboardFocus();
 
             // If it's another window, the player or the window manager went there instead
             if (_typing is { VisibleInTree: true } typing && typing.Root?.Window == args.Window && args.Window.IsVisible)
                 FocusControl(typing);
-            _typing = null;
+
+            if (!isBeforeOpening) {
+                _beingShown = null;
+                _afterShown = null;
+                _typing = null;
+            }
         }
 
         foreach (var (prompt, state) in _prompts) {
