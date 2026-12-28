@@ -126,6 +126,8 @@ internal static class BrowserKeys {
         "var signs = {" + string.Join(",", AllNamed.Select(name =>
             $"{name.Sign.KeyCode}:['{name.Code}',{name.KeyCode},{(name.HasKeyCode ? "true" : "false")},'{(name.KeyName != "" || name.HasKeyCode ? name.KeyName : name.Code)}']")) + "};" +
         "var named = new WeakMap(), next = null, escaped = null;" +
+        // When the keys that are down were last pressed, by their codes, and the presses that are repeats
+        "var held = {}, repeats = new WeakSet();" +
         // The events while AltGr is down, whether it and the left Alt are
         "var withAltGr = new WeakSet(), altGr = false, alt = false;" +
         "function get(name, proto, find) {" +
@@ -151,6 +153,7 @@ internal static class BrowserKeys {
             "if (altGr && !alt) withAltGr.add(e);" +
         "}" +
         "function codeOf(name, e) { return name ? name[0] : codes[keyCode.call(e)] || ''; }" +
+        "get('repeat', KeyboardEvent.prototype, function (value, name, e) { return value || repeats.has(e); });" +
         "get('code', KeyboardEvent.prototype, function (value, name, e) { return value || codeOf(name, e); });" +
         "get('location', KeyboardEvent.prototype, function (value, name, e) {" +
             "var code = codeOf(name, e);" +
@@ -161,23 +164,28 @@ internal static class BrowserKeys {
             "var code = keyCode.call(e), name = next, sign = signs[code];" +
             // A mouse button or Numpad Enter can also send a nameless release just before a real one.
             // Tell never uses a key that's down, so a release matching a press belongs to the page.
-            "var isSign = sign && !sign.down && e.type === 'keyup' && escaped !== null && e.timeStamp - escaped < 50;" +
-            "if (sign) sign.down = e.type === 'keydown';" +
+            "var isSign = sign && !held[codes[code]] && e.type === 'keyup' && escaped !== null && e.timeStamp - escaped < 50;" +
             "next = escaped = null;" +
             "if (name && code !== (name[2] ? name[1] : 0)) name = null;" +
             "if (name) named.set(e, name);" +
             "if (code === 18 && name && name[3]) altGr = e.type === 'keydown';" +
             "else if (code === 18 && !name) alt = e.type === 'keydown';" +
             "mark(e);" +
-            "if (name) return;" +
-            "if (isSign) next = sign;" +
+            "if (name || (code && !isSign)) {" +
+                "var id = codeOf(name, e) || code;" +
+                // RT sends a held key's repeats as more presses. They're at most a second apart, so after a longer time the
+                // page missed the release: it doesn't always hear that the keys went elsewhere.
+                "if (e.type === 'keydown' && e.timeStamp - held[id] < 1500) repeats.add(e);" +
+                "held[id] = e.type === 'keydown' ? e.timeStamp : undefined;" +
+                "return;" +
+            "}" +
             // Without a name, it's from a mouse button, or the numpad's Enter that a page also gets as the main one
-            "else if (code) return;" +
+            "if (isSign) next = sign;" +
             "else if (e.type === 'keyup') escaped = e.timeStamp;" +
             "e.preventDefault(); e.stopImmediatePropagation();" +
         "}" +
         "window.addEventListener('opendream-unfocus', function () {" +
-            "for (var code in signs) signs[code].down = false;" +
+            "held = {};" + // Their releases go elsewhere
             "next = escaped = null;" +
         "});" +
         "window.addEventListener('keydown', listen, true); window.addEventListener('keyup', listen, true);" +

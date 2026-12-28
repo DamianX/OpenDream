@@ -54,7 +54,7 @@ public sealed class BrowserKeysTests : ContentUnitTest {
         var page = ControlBrowser.AddScripts("<html><body></body></html>", "");
 
         Assert.That(page, Does.Contain(BrowserKeys.PageScript));
-        Assert.That(BrowserKeys.PageScript, Does.Contain("get('code'")
+        Assert.That(BrowserKeys.PageScript, Does.Contain("get('code'").And.Contain("get('repeat'")
             .And.Contain("124:['ShiftRight',16,true,'']").And.Contain("121:['CapsLock',20,false,'CapsLock']")
             .And.Contain("111:['AltRight',18,true,'AltGraph']"));
     }
