@@ -213,6 +213,8 @@ public sealed class MainWindowFocusTests : ContentUnitTest {
 
     [Test]
     public void InputOnlyTakesTheKeyboardWhenVisible([Values] bool inFront) {
+        var focus = IoCManager.Resolve<MainWindowFocus>();
+        var isWindows = focus.IsWindows;
         var uiManager = IoCManager.Resolve<IUserInterfaceManager>();
         var popup = CreateMock("popup").Object;
         var root = uiManager.CreateWindowRoot(popup);
@@ -222,6 +224,7 @@ public sealed class MainWindowFocusTests : ContentUnitTest {
         var before = new LineEdit();
         uiManager.RootControl.AddChild(before);
         try {
+            focus.IsWindows = true; // Elsewhere, a field that's waiting for typing goes on waiting
             before.GrabKeyboardFocus();
             input.SetProperty("focus", "true"); // The window hasn't been created yet
             Assert.That(uiManager.KeyboardFocused, Is.SameAs(before));
@@ -244,6 +247,7 @@ public sealed class MainWindowFocusTests : ContentUnitTest {
             Assert.That(uiManager.KeyboardFocused, Is.SameAs(field));
             Assert.That(field.IsWaiting, Is.False);
         } finally {
+            focus.IsWindows = isWindows;
             before.Orphan();
             uiManager.DestroyWindowRoot(popup);
         }

@@ -112,12 +112,18 @@ internal sealed partial class MainWindowFocus {
             return;
 
         var isMain = window == _clyde.MainWindow;
-        _uiManager.ReleaseKeyboardFocus();
+        // A newly shown window can report focus while the engine still has earlier windows' events to deliver.
+        var hasFocus = window != _beingShown && (isMain ? _mainHasFocus : window.IsFocused);
+
+        // If the window won't come to the front by itself, the player goes on typing where they are until they turn to it.
+        // The macros don't need its window in front to get the keys.
+        if (typing == null || hasFocus || CanBringForward(isMain))
+            _uiManager.ReleaseKeyboardFocus();
+
         _afterShown = _beingShown != null && _beingShown != window ? (control, typing) : null;
 
-        // A newly shown window can report focus while the engine still has earlier windows' events to deliver.
         _macrosGetKeysIn = typing == null ? window : null;
-        if (window != _beingShown && (isMain ? _mainHasFocus : window.IsFocused)) {
+        if (hasFocus) {
             _typing = null;
             FocusControl(typing);
             return;
@@ -134,13 +140,18 @@ internal sealed partial class MainWindowFocus {
         if (isMain) {
             TakeFrom(front);
             GiveToMain();
-        } else if (IsWindows) {
+        } else if (CanBringForward(isMain)) {
             // Windows brings a window that's shown to the front. It has no time to disappear from the screen. The main
             // window can't do this, as every other window is one of its own and would go with it.
             window.IsVisible = false;
             window.IsVisible = true;
         }
     }
+
+    /// <summary>
+    /// Whether this can bring one of the game's windows in front of another, which takes Windows
+    /// </summary>
+    private bool CanBringForward(bool isMain) => isMain ? _steppingWindow != null : IsWindows;
 
     private static void FocusControl(Control? typing) {
         if (typing is InputLineEdit input)
@@ -270,8 +281,11 @@ internal sealed partial class MainWindowFocus {
             break;
         }
 
-        if (afterShown is var (control, typingAfter))
+        if (afterShown is var (control, typingAfter)) {
             GiveKeyboard(control, typingAfter);
+            // This window stays in front then, so its page has to leave the keys to the macros
+            mapFocused |= typingAfter == null && !CanBringForward(control.Root?.Window == _clyde.MainWindow);
+        }
 
         if (args.Focused)
             WindowFocused?.Invoke(args.Window, mapFocused);

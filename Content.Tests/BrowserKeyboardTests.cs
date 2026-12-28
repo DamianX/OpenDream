@@ -284,6 +284,60 @@ public sealed class BrowserKeyboardTests : ContentUnitTest {
         }
     }
 
+    /// <summary>
+    /// Only Windows lets the game bring the main window in front of a popup. Elsewhere, typing goes on in the popup until
+    /// the player turns to the main window, but the macros get the keys right away.
+    /// </summary>
+    [Test]
+    public void FocusInAWindowThatStaysBehindWaitsForThePlayer([Values] bool typing, [Values] bool popupJustOpened) {
+        var focus = IoCManager.Resolve<MainWindowFocus>();
+        var realClyde = GetField("_clyde");
+        var steppingWindow = GetField("_steppingWindow");
+        var (mainPage, main) = Open();
+        mainPage.Shutdown();
+        Mock.Get(main).SetupGet(mock => mock.IsFocused).Returns(false);
+        var clyde = new Mock<IClyde>();
+        clyde.SetupGet(mock => mock.AllWindows).Returns([main, _window]);
+        clyde.SetupGet(mock => mock.MainWindow).Returns(main);
+        SetField("_clyde", clyde.Object);
+        SetField("_steppingWindow", null);
+
+        try {
+            var field = new LineEdit();
+            var map = new Control();
+            var root = _uiManager.GetWindowRoot(main)!;
+            root.AddChild(field);
+            root.AddChild(map);
+
+            focus.WasShown(_window);
+            if (popupJustOpened)
+                focus.GiveKeyboard(typing ? field : map, typing ? field : null);
+            _isInFront = true;
+            ChangeFocus(false, main);
+            ChangeFocus(true);
+            if (!popupJustOpened) {
+                Assert.That(PageHasKeyboard, Is.True);
+                focus.GiveKeyboard(typing ? field : map, typing ? field : null);
+            }
+
+            Assert.That(PageHasKeyboard, Is.EqualTo(typing));
+            if (!typing)
+                Assert.That(_uiManager.KeyboardFocused, Is.Null);
+
+            _isInFront = false;
+            ChangeFocus(false);
+            ChangeFocus(true, main);
+            Assert.That(_uiManager.KeyboardFocused, Is.EqualTo(typing ? field : null));
+        } finally {
+            _uiManager.DestroyWindowRoot(main);
+            SetField("_clyde", realClyde);
+            SetField("_steppingWindow", steppingWindow);
+        }
+
+        object? GetField(string name) => typeof(MainWindowFocus).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(focus);
+        void SetField(string name, object? value) => typeof(MainWindowFocus).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(focus, value);
+    }
+
     [Test]
     public void HidingPopupCancelsItsPendingFocusRequest([Values] bool typing) {
         var focus = IoCManager.Resolve<MainWindowFocus>();
