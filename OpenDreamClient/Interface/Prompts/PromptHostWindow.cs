@@ -74,7 +74,6 @@ internal sealed partial class PromptHostWindow : OSWindow {
         _prompt = prompt;
         prompt.Host = this;
         Title = prompt.Title;
-        _mainWindowFocus.OpeningPrompt(this);
 
         if (ClydeWindow is { } window) {
             var size = MeasurePrompt(prompt);
@@ -93,8 +92,7 @@ internal sealed partial class PromptHostWindow : OSWindow {
         // It was only for deciding the window's size. If the window ends up smaller, its contents have to fit in it.
         prompt.MinSize = Vector2.Zero;
 
-        Show();
-        _mainWindowFocus.WasShown(ClydeWindow);
+        _mainWindowFocus.Show(this, prompt.Typing);
         _shownAt = _timing.RealTime;
         _inputManager.FirstChanceOnKeyEvent += CancelOnEscape;
     }
@@ -110,12 +108,6 @@ internal sealed partial class PromptHostWindow : OSWindow {
     public void Discard() {
         _discarding = true;
         Close();
-    }
-
-    protected override void Shown() {
-        base.Shown();
-
-        _prompt?.Shown();
     }
 
     // As OSWindow does it for a new window: measured on its own, then scaled

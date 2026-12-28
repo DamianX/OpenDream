@@ -3,7 +3,6 @@ using OpenDreamClient.Interface.Controls;
 using Robust.Client.Graphics;
 using Robust.Client.UserInterface;
 using Robust.Client.UserInterface.Controls;
-using Robust.Shared.Timing;
 
 namespace OpenDreamClient.Interface;
 
@@ -22,7 +21,6 @@ namespace OpenDreamClient.Interface;
 internal sealed partial class MainWindowFocus {
     [Dependency] private IClyde _clyde = default!;
     [Dependency] private IUserInterfaceManager _uiManager = default!;
-    [Dependency] private IGameTiming _timing = default!;
 
     /// <summary>Whether this is needed. Elsewhere the window manager picks the next window, by other rules.</summary>
     internal bool IsWindows = Environment.NewLine == "\r\n"; // The sandbox allows no better way to tell
@@ -30,46 +28,35 @@ internal sealed partial class MainWindowFocus {
     private OSWindow? _steppingWindow;
 
     /// <summary>
-    /// Prompts that were shown over another of the game's windows, and haven't lost the focus since they got it.
-    /// Typing is the control in the window below that had the keyboard.
+    /// The windows of prompts that were shown over another of the game's windows, and whether they haven't lost the focus
+    /// since they got it
     /// </summary>
-    private readonly Dictionary<OSWindow, (IClydeWindow Below, Control? Typing, bool GotFocus)> _prompts = new();
-
-    /// <summary>The control that gets the keyboard back once its window has the focus</summary>
-    private Control? _typing;
+    private readonly Dictionary<IClydeWindow, (IClydeWindow Below, bool GotFocus)> _prompts = new();
 
     /// <summary>
-    /// Whether that control already has it. The window's focus event can still come after that, and the engine then gives the
-    /// keyboard back to what had it there before.
+    /// What the game asked to have the keyboard in a window, until that window next gets the focus. Null is the map: the
+    /// keys go to the macros. A request belongs to its window, so it doesn't matter why or when the window gets the focus.
     /// </summary>
-    private bool _isTyping;
-
-    /// <summary>The window whose next focus event should leave the keys to the map's macros</summary>
-    private IClydeWindow? _macrosGetKeysIn;
-
-    /// <summary>The last window shown, while we wait for its focus event.</summary>
-    private IClydeWindow? _beingShown;
+    private readonly Dictionary<IClydeWindow, Control?> _requests = new();
 
     /// <summary>
-    /// What had the keyboard in that window when it was shown, as a prompt's text box does. The windows below can still take it
-    /// in the meantime, when their own focus events come.
+    /// The windows this has asked the system to put in front and that the engine hasn't told of yet, in that order, once
+    /// for each time. Only used to decide whether a window has to be brought forward, and whether the main window has to
+    /// take over from one that's hidden. A focus event for any other window is the player's doing.
     /// </summary>
-    private Control? _shownWith;
-
-    private (TimeSpan Time, uint Frame) _shownAt;
+    private readonly List<IClydeWindow> _expected = new();
 
     /// <summary>
-    /// <see cref="_beingShown"/>, unless that was too long ago for it to still take the focus by itself. The player is in
-    /// another program then, or the window manager left the window behind. A long time without frames says nothing, as the
-    /// events don't come then either.
+    /// The window that has the focus as far as the engine has told. A window can say that it has it a moment earlier.
     /// </summary>
-    private IClydeWindow? Opening =>
-        _timing.RealTime - _shownAt.Time < TimeSpan.FromSeconds(3) || _timing.CurFrame - _shownAt.Frame < 10 ? _beingShown : null;
+    private IClydeWindow? _told;
 
-    /// <summary>What the game gave the keyboard to after it showed that window, which is yet to take it</summary>
-    private (Control Control, Control? Typing)? _afterShown;
+    /// <summary>
+    /// The window in front once the system has done all it was asked to, or null if the player is in another program
+    /// </summary>
+    private IClydeWindow? Front => _expected.Count > 0 ? _expected[^1] : _told ?? _clyde.AllWindows.FirstOrDefault(window => window.IsFocused);
 
-    private bool _mainHasFocus = true; // As far as the engine has told
+    private bool IsFront(IClydeWindow window) => _expected.Count > 0 ? _expected[^1] == window : window == _told || window.IsFocused;
 
     /// <summary>
     /// Tells browsers which window gained focus and whether a map requested the keys for the macros.
@@ -82,6 +69,7 @@ internal sealed partial class MainWindowFocus {
     /// </summary>
     public void Initialize() {
         _clyde.OnWindowFocused += OnWindowFocused;
+        _told = _clyde.MainWindow; // It starts with the focus
     }
 
     /// <summary>
@@ -108,19 +96,31 @@ internal sealed partial class MainWindowFocus {
     }
 
     /// <summary>
-    /// Call this after showing a window in another way than with <see cref="Show"/>
+    /// Shows a prompt's window. The prompt takes the keyboard once the window has the focus: until then the window below
+    /// has it, and the engine only remembers what had the keyboard there when that window loses the focus.
     /// </summary>
-    public void WasShown(IClydeWindow? window) {
-        StartWaitingFor(window);
-        _afterShown = null;
-        if (_isTyping)
-            _typing = null;
+    /// <param name="prompt">The prompt's window</param>
+    /// <param name="typing">What in the prompt gets the keyboard, if anything</param>
+    public void Show(OSWindow prompt, Control? typing) {
+        var window = prompt.Create();
+        _prompts.Remove(window);
+        if (Front is { } below && below != _clyde.MainWindow && below != window)
+            _prompts[window] = (below, false);
+
+        prompt.Show();
+        WasShown(window);
+        _requests[window] = typing;
     }
 
-    private void StartWaitingFor(IClydeWindow? window) {
-        _beingShown = window;
-        _shownWith = window != null && _uiManager.KeyboardFocused is { } focused && focused.Root?.Window == window ? focused : null;
-        _shownAt = (_timing.RealTime, _timing.CurFrame);
+    /// <summary>
+    /// Call this after showing a window in another way than with <see cref="Show(IClydeWindow)"/>
+    /// </summary>
+    public void WasShown(IClydeWindow? window) {
+        if (window == null)
+            return;
+
+        if (Front != null) // Not from another program
+            _expected.Add(window);
     }
 
     /// <summary>
@@ -130,6 +130,22 @@ internal sealed partial class MainWindowFocus {
         TakeFrom(window);
         window.IsVisible = false;
         GiveToMain();
+    }
+
+    /// <summary>
+    /// Hides a prompt's window. If it opened over a popup or another prompt, the player may be typing there, and goes
+    /// on there. That's where Windows goes by itself, unless the prompt has lost the focus in the meantime.
+    /// </summary>
+    public void HidePrompt(OSWindow prompt) {
+        if (prompt.ClydeWindow is not { } window)
+            return;
+
+        var remembers = _prompts.Remove(window, out var state) &&
+                        state is { GotFocus: true, Below: { IsDisposed: false, IsVisible: true } };
+        if (remembers && window.IsFocused && _expected.All(expected => expected == window))
+            _expected.Add(state.Below); // So the main window doesn't take over
+
+        Hide(window);
     }
 
     /// <summary>
@@ -143,94 +159,55 @@ internal sealed partial class MainWindowFocus {
         if (!control.VisibleInTree || control.Root?.Window is not { IsVisible: true } window)
             return;
 
-        var isMain = window == _clyde.MainWindow;
-        var opening = Opening;
-        // A newly shown window can report focus while the engine still has earlier windows' events to deliver.
-        var hasFocus = window != opening && (isMain ? _mainHasFocus : window.IsFocused);
+        if (window == _told || window.IsFocused)
+            Give(typing);
+        if (!IsFront(window) && Front != null && BringForward(window)) // Not from another program
+            _expected.Add(window);
 
-        // If the window won't come to the front by itself, the player goes on typing where they are until they turn to it.
-        // The macros don't need its window in front to get the keys.
-        if (typing == null || hasFocus || CanBringForward(isMain))
-            _uiManager.ReleaseKeyboardFocus();
+        // The engine gives a window that gets the focus what had the keyboard there before, so the rest waits for that.
+        // What has it in the window the engine knows to be in front is what it will remember, but not that nothing had it.
+        if (window == _told && (typing != null || _expected.Count == 0))
+            _requests.Remove(window);
+        else
+            _requests[window] = typing;
 
-        _afterShown = opening != null && opening != window ? (control, typing) : null;
-
-        // Nothing can be typed in a window without the focus. Once the engine hears that this one has it, it gives the
-        // keyboard to what had it there before, so it's this control's turn after that.
-        _macrosGetKeysIn = typing == null ? window : null;
-        _typing = typing;
-        _isTyping = hasFocus;
-        if (hasFocus) {
-            FocusControl(typing);
+        if (typing != null || IsFront(window))
             return;
+
+        // It stays behind. Typing has to wait until the player turns to it, but the macros get the keys with any of the
+        // game's windows in front, also the ones on their way.
+        _uiManager.ReleaseKeyboardFocus();
+        foreach (var coming in _expected)
+            _requests[coming] = null;
+    }
+
+    private void Give(Control? typing) {
+        if (typing == null)
+            _uiManager.ReleaseKeyboardFocus();
+        else if (typing is InputLineEdit input)
+            input.StartTyping();
+        else if (typing.VisibleInTree)
+            typing.GrabKeyboardFocus();
+    }
+
+    /// <summary>
+    /// Brings one of the game's windows in front of another, if it can: that takes Windows
+    /// </summary>
+    private bool BringForward(IClydeWindow window) {
+        if (window == _clyde.MainWindow) {
+            var steps = ShowSteppingWindow();
+            GiveToMain();
+            return steps;
         }
 
-        var front = _clyde.AllWindows.FirstOrDefault(other => other.IsFocused);
-        if (front == null || front == window || window == opening || _afterShown != null)
-            return;
-
-        if (!CanBringForward(isMain))
-            return;
-
-        if (isMain) {
-            TakeFrom(front);
-            GiveToMain();
-        } else {
-            // Windows brings a window that's shown to the front. It has no time to disappear from the screen. The main
-            // window can't do this, as every other window is one of its own and would go with it.
+        // Windows brings a window that's shown to the front. It has no time to disappear from the screen. The main
+        // window can't do this, as every other window is one of its own and would go with it.
+        if (IsWindows) {
             window.IsVisible = false;
             window.IsVisible = true;
         }
 
-        StartWaitingFor(window);
-    }
-
-    /// <summary>
-    /// Whether this can bring one of the game's windows in front of another, which takes Windows
-    /// </summary>
-    private bool CanBringForward(bool isMain) => isMain ? _steppingWindow != null : IsWindows;
-
-    private static void FocusControl(Control? typing) {
-        if (typing is InputLineEdit input)
-            input.StartTyping();
-        else
-            typing?.GrabKeyboardFocus();
-    }
-
-    /// <summary>
-    /// Remembers where in the game the player is typing. Call this before the prompt's window is shown.
-    /// </summary>
-    public void OpeningPrompt(OSWindow prompt) {
-        _prompts.Remove(prompt);
-
-        var below = _clyde.AllWindows.FirstOrDefault(window => window.IsFocused);
-        if (below == null || below == _clyde.MainWindow || below == prompt.ClydeWindow)
-            return;
-
-        var typing = _uiManager.KeyboardFocused;
-        _prompts[prompt] = (below, typing?.Root?.Window == below ? typing : null, false);
-    }
-
-    /// <summary>
-    /// Hides a prompt's window. If it opened over a popup or another prompt, the player may be typing there, and goes
-    /// on there. That's where Windows goes by itself, unless the prompt has lost the focus in the meantime.
-    /// </summary>
-    public void HidePrompt(OSWindow prompt) {
-        var remembers = _prompts.Remove(prompt, out var state) &&
-                        state is { GotFocus: true, Below: { IsDisposed: false, IsVisible: true } };
-        if (prompt.ClydeWindow is not { } window)
-            return;
-
-        if (!remembers) {
-            Hide(window);
-            return;
-        }
-
-        // The engine would do this, but the prompt took the keyboard before it heard that the window below lost the focus.
-        // If the game has asked for another control there since, that one gets it.
-        if (_macrosGetKeysIn != state.Below && _typing?.Root?.Window != state.Below)
-            _typing = state.Typing;
-        window.IsVisible = false;
+        return IsWindows;
     }
 
     /// <summary>
@@ -251,31 +228,30 @@ internal sealed partial class MainWindowFocus {
         _steppingWindow.Create();
     }
 
+    /// <summary>
+    /// Call this before a window is hidden or closed, and <see cref="GiveToMain"/> after
+    /// </summary>
     private void TakeFrom(IClydeWindow? window) {
         if (window == null)
             return;
 
-        // A popup can be hidden or closed without ever getting focus, e.g. while the game is in the background.
-        if (window == _beingShown) {
-            _beingShown = null;
-            _shownWith = null;
-            _afterShown = null;
-        }
+        _requests.Remove(window);
+        _expected.RemoveAll(expected => expected == window);
 
-        if (_typing?.Root?.Window == window)
-            _typing = null;
-        if (_macrosGetKeysIn == window)
-            _macrosGetKeysIn = null;
+        // Not if the player is in another program: that one has to stay in front. Nor if a window that was just shown is
+        // already in front of this one, as far as Windows is concerned. Without the stepping window the system picks
+        // the next window, and until that's told, this one stands for it.
+        if (_expected.Count == 0 && window is { IsVisible: true, IsFocused: true })
+            _expected.Add(ShowSteppingWindow() ? _clyde.MainWindow : window);
+    }
 
-        // A window that was just shown is already in front of this one, as far as Windows is concerned
-        if (Opening is { IsDisposed: false, IsVisible: true })
-            return;
+    private bool ShowSteppingWindow() {
+        if (_steppingWindow?.ClydeWindow is not { } steppingWindow)
+            return false;
 
-        // Not if the player is in another program: that one has to stay in front
-        if (window is { IsVisible: true, IsFocused: true } && _steppingWindow?.ClydeWindow is { } steppingWindow) {
-            steppingWindow.Title = _clyde.MainWindow.Title; // Screen readers may say it
-            steppingWindow.IsVisible = true;
-        }
+        steppingWindow.Title = _clyde.MainWindow.Title; // Screen readers may say it
+        steppingWindow.IsVisible = true;
+        return true;
     }
 
     private void GiveToMain() {
@@ -284,62 +260,36 @@ internal sealed partial class MainWindowFocus {
     }
 
     private void OnWindowFocused(WindowFocusedEventArgs args) {
-        if (args.Window == _steppingWindow?.ClydeWindow) // It passes the focus on
+        var window = args.Window;
+        if (window == _steppingWindow?.ClydeWindow) // It passes the focus on
             return;
 
-        if (args.Window == _clyde.MainWindow)
-            _mainHasFocus = args.Focused;
-
-        // If several windows were shown at once, each has the focus for a moment. That mustn't cancel what the game requested
-        // after showing the last of them, which has yet to get it.
-        var opening = Opening;
-        var isRequested = _afterShown != null || _typing != null || _macrosGetKeysIn != null || _shownWith != null;
-        var isBeforeOpening = args.Focused && isRequested && args.Window != opening && opening is { IsDisposed: false, IsVisible: true };
-
-        var afterShown = args.Focused && args.Window == opening ? _afterShown : null;
-        var mapFocused = args.Window == _macrosGetKeysIn;
-        if (args.Focused ? !isBeforeOpening : mapFocused) // If the window lost focus first, its next activation is for the page again
-            _macrosGetKeysIn = null;
-        if (!args.Focused && _isTyping && _typing?.Root?.Window == args.Window)
-            _typing = null;
-
-        if (args.Focused) {
-            if (mapFocused)
-                _uiManager.ReleaseKeyboardFocus();
-
-            if (args.Window == opening && _shownWith is { VisibleInTree: true } shownWith && shownWith.Root?.Window == args.Window)
-                FocusControl(shownWith);
-
-            // If it's another window, the player or the window manager went there instead
-            if (_typing is { VisibleInTree: true } typing && typing.Root?.Window == args.Window && args.Window.IsVisible)
-                FocusControl(typing);
-
-            if (!isBeforeOpening) {
-                _beingShown = null;
-                _shownWith = null;
-                _afterShown = null;
-                _typing = null;
-            }
-        }
-
-        foreach (var (prompt, state) in _prompts) {
-            if (prompt.ClydeWindow != args.Window)
-                continue;
-
-            if (args.Focused)
-                _prompts[prompt] = state with { GotFocus = true };
-            else if (state.GotFocus) // Or it's from when this window was hidden after its last prompt
-                _prompts.Remove(prompt);
-            break;
-        }
-
-        if (afterShown is var (control, typingAfter)) {
-            GiveKeyboard(control, typingAfter);
-            // This window stays in front then, so its page has to leave the keys to the macros
-            mapFocused |= typingAfter == null && !CanBringForward(control.Root?.Window == _clyde.MainWindow);
-        }
-
         if (args.Focused)
-            WindowFocused?.Invoke(args.Window, mapFocused);
+            _told = window;
+        else if (_told == window)
+            _told = null;
+
+        if (_prompts.TryGetValue(window, out var prompt)) {
+            if (args.Focused)
+                _prompts[window] = prompt with { GotFocus = true };
+            else if (prompt.GotFocus) // Or it's from when this window was hidden after its last prompt
+                _prompts.Remove(window);
+        }
+
+        if (!args.Focused || window is not { IsVisible: true, IsDisposed: false }) // Or it was taken away in the meantime
+            return;
+
+        // The ones before it won't get it anymore. If it's none of them, the player went somewhere.
+        var index = _expected.IndexOf(window);
+        _expected.RemoveRange(0, index < 0 ? _expected.Count : index + 1);
+
+        var wasAsked = _requests.TryGetValue(window, out var typing);
+        if (wasAsked) {
+            Give(typing);
+            if (!_expected.Contains(window)) // Or it loses the focus and gets it again
+                _requests.Remove(window);
+        }
+
+        WindowFocused?.Invoke(window, wasAsked && typing == null);
     }
 }

@@ -1,5 +1,4 @@
 ﻿using System.IO;
-using System.Linq;
 using System.Net;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -7,7 +6,6 @@ using System.Web;
 using OpenDreamShared.Dream;
 using OpenDreamShared.Interface.Descriptors;
 using OpenDreamShared.Interface.DMF;
-using OpenDreamClient.Interface.Prompts;
 using OpenDreamClient.Resources;
 using OpenDreamShared.Network.Messages;
 using Robust.Client.Graphics;
@@ -153,11 +151,8 @@ internal sealed partial class ControlBrowser : InterfaceControl {
         // But a control in the main window can still have the keyboard: the engine doesn't hear that window lose the focus
         // if it had it from the start.
         var focused = _userInterfaceManager.KeyboardFocused;
-        if (!mapFocused && window != _clyde.MainWindow && focused?.Root != _webView.Root && _webView.VisibleInTree) {
-            // A prompt opened right after browse() already has the keyboard when the popup's focus event arrives.
-            if (focused == null || !focused.GetSelfAndLogicalAncestors().Any(control => control is PromptWindow))
-                _webView.GrabKeyboardFocus();
-        }
+        if (!mapFocused && window != _clyde.MainWindow && focused?.Root != _webView.Root && _webView.VisibleInTree)
+            _webView.GrabKeyboardFocus();
 
         if (_refocusOnReturn && _webView.HasKeyboardFocus())
             _webView.ExecuteJavaScript(RefocusScript);
