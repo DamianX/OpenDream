@@ -94,6 +94,7 @@ internal sealed partial class PromptHostWindow : OSWindow {
         prompt.MinSize = Vector2.Zero;
 
         Show();
+        _mainWindowFocus.WasShown(ClydeWindow);
         _shownAt = _timing.RealTime;
         _inputManager.FirstChanceOnKeyEvent += CancelOnEscape;
     }

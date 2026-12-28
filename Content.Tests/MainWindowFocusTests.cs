@@ -271,6 +271,59 @@ public sealed class MainWindowFocusTests : ContentUnitTest {
     }
 
     /// <summary>
+    /// A window that opens takes the focus a moment later, and then gives it to what the game asked for since
+    /// </summary>
+    [Test]
+    public void ControlGetsTheFocusFromAPopupThatOpenedJustBefore([Values] bool typing, [Values] bool opensAnother) {
+        var focus = IoCManager.Resolve<MainWindowFocus>();
+        var uiManager = IoCManager.Resolve<IUserInterfaceManager>();
+        var realClyde = IoCManager.Resolve<IClyde>();
+        var mainWindow = new Mock<IClydeWindow>();
+        mainWindow.SetupGet(mock => mock.Id).Returns(new WindowId(_lastId++));
+        mainWindow.SetupGet(mock => mock.RenderTarget.Size).Returns(new Vector2i(1000, 1000));
+        mainWindow.SetupGet(mock => mock.ContentScale).Returns(Vector2.One);
+        var popup = CreateMock("popup").Object;
+        var clyde = new Mock<IClyde>();
+        clyde.SetupGet(mock => mock.AllWindows).Returns([mainWindow.Object, popup]);
+        clyde.SetupGet(mock => mock.MainWindow).Returns(mainWindow.Object);
+        SetField(typeof(MainWindowFocus), focus, "_clyde", clyde.Object);
+        var root = uiManager.CreateWindowRoot(mainWindow.Object);
+
+        try {
+            var textBox = new LineEdit();
+            var map = new Control();
+            root.AddChild(textBox);
+            root.AddChild(map);
+            _isFocused = false;
+            focus.Show(popup);
+            focus.GiveKeyboard(typing ? textBox : map, typing ? textBox : null);
+            if (opensAnother)
+                focus.WasShown(popup);
+            _steps.Clear();
+
+            _isFocused = true;
+            ChangeFocus(mainWindow.Object, false);
+            ChangeFocus(popup, true);
+            Assert.That(_steps, Is.EqualTo(opensAnother ? [] : new[] { "show step", "hide step" }));
+
+            uiManager.ReleaseKeyboardFocus(); // The popup's page had it
+            ChangeFocus(mainWindow.Object, true);
+            Assert.That(uiManager.KeyboardFocused, Is.EqualTo(typing && !opensAnother ? textBox : null));
+
+            // That was for once
+            _steps.Clear();
+            ChangeFocus(mainWindow.Object, false);
+            ChangeFocus(popup, true);
+            Assert.That(_steps, Is.Empty);
+        } finally {
+            uiManager.ReleaseKeyboardFocus();
+            ChangeFocus(mainWindow.Object, true);
+            uiManager.DestroyWindowRoot(mainWindow.Object);
+            SetField(typeof(MainWindowFocus), focus, "_clyde", realClyde);
+        }
+    }
+
+    /// <summary>
     /// A control in any other window brings that one to the front, unless Windows is about to or nobody can see it
     /// </summary>
     [TestCase("main window", new[] { "hide popup", "show popup" })]

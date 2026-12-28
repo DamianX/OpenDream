@@ -41,6 +41,9 @@ internal sealed partial class MainWindowFocus {
     /// <summary>The last window that was shown, until one has the focus. Windows brings it to the front by itself.</summary>
     private IClydeWindow? _beingShown;
 
+    /// <summary>What the game gave the keyboard to after it showed that window, which is yet to take it</summary>
+    private (Control Control, Control? Typing)? _afterShown;
+
     private bool _mainHasFocus = true; // As far as the engine has told
 
     /// <summary>
@@ -70,8 +73,16 @@ internal sealed partial class MainWindowFocus {
         if (window.IsVisible)
             return;
 
-        _beingShown = window;
         window.IsVisible = true;
+        WasShown(window);
+    }
+
+    /// <summary>
+    /// Call this after showing a window in another way than with <see cref="Show"/>
+    /// </summary>
+    public void WasShown(IClydeWindow? window) {
+        _beingShown = window;
+        _afterShown = null;
     }
 
     /// <summary>
@@ -97,6 +108,7 @@ internal sealed partial class MainWindowFocus {
             return;
 
         _uiManager.ReleaseKeyboardFocus();
+        _afterShown = _beingShown != null && _beingShown != window ? (control, typing) : null;
         if (window == null || (isMain ? _mainHasFocus : window.IsFocused)) {
             typing?.GrabKeyboardFocus();
             return;
@@ -108,7 +120,7 @@ internal sealed partial class MainWindowFocus {
         _macrosGetKeysIn = typing == null ? window : null;
 
         var front = _clyde.AllWindows.FirstOrDefault(other => other.IsFocused);
-        if (front == null || front == window || window == _beingShown)
+        if (front == null || front == window || window == _beingShown || _afterShown != null)
             return;
 
         if (isMain) {
@@ -194,8 +206,10 @@ internal sealed partial class MainWindowFocus {
         if (args.Window == _clyde.MainWindow)
             _mainHasFocus = args.Focused;
 
+        var afterShown = args.Focused && args.Window == _beingShown ? _afterShown : null;
         if (args.Focused) {
             _beingShown = null;
+            _afterShown = null;
             if (args.Window == _macrosGetKeysIn)
                 _uiManager.ReleaseKeyboardFocus();
             _macrosGetKeysIn = null;
@@ -214,7 +228,10 @@ internal sealed partial class MainWindowFocus {
                 _prompts[prompt] = state with { GotFocus = true };
             else if (state.GotFocus) // Or it's from when this window was hidden after its last prompt
                 _prompts.Remove(prompt);
-            return;
+            break;
         }
+
+        if (afterShown is var (control, typingAfter))
+            GiveKeyboard(control, typingAfter);
     }
 }
