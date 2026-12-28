@@ -150,7 +150,7 @@ internal sealed partial class ControlBrowser : InterfaceControl {
         // One in the main window leaves them to the map until then. Nor does one take them from a text box beside it.
         // But a control in the main window can still have the keyboard: the engine doesn't hear that window lose the focus
         // if it had it from the start.
-        if (args.Window != _clyde.MainWindow && _userInterfaceManager.KeyboardFocused?.Root != _webView.Root)
+        if (args.Window != _clyde.MainWindow && _userInterfaceManager.KeyboardFocused?.Root != _webView.Root && _webView.VisibleInTree)
             _webView.GrabKeyboardFocus();
 
         if (_refocusOnReturn && _webView.HasKeyboardFocus())

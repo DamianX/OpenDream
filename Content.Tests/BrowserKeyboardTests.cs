@@ -79,6 +79,14 @@ public sealed class BrowserKeyboardTests : ContentUnitTest {
         Assert.That(_uiManager.KeyboardFocused, Is.Null);
     }
 
+    [Test]
+    public void HiddenPageTakesNothing() {
+        _browser.UIElement.Visible = false;
+        ChangeFocus(true);
+
+        Assert.That(_uiManager.KeyboardFocused, Is.Null);
+    }
+
     /// <summary>
     /// The map's focus=true gives the keys back to the macros while the window is still in front
     /// </summary>
