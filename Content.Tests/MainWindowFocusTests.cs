@@ -8,6 +8,7 @@ using OpenDreamClient.Interface;
 using OpenDreamClient.Interface.Controls;
 using OpenDreamClient.Interface.Prompts;
 using OpenDreamShared.Interface.Descriptors;
+using OpenDreamShared.Interface.DMF;
 using Robust.Client.Graphics;
 using Robust.Client.UserInterface;
 using Robust.Client.UserInterface.Controls;
@@ -210,6 +211,44 @@ public sealed class MainWindowFocusTests : ContentUnitTest {
         .GetMethod("OnWindowFocused", BindingFlags.Instance | BindingFlags.NonPublic)!
         .Invoke(IoCManager.Resolve<MainWindowFocus>(), [new WindowFocusedEventArgs(focused, window)]);
 
+    [Test]
+    public void InputOnlyTakesTheKeyboardWhenVisible([Values] bool inFront) {
+        var uiManager = IoCManager.Resolve<IUserInterfaceManager>();
+        var popup = CreateMock("popup").Object;
+        var root = uiManager.CreateWindowRoot(popup);
+        var window = new ControlWindow(new WindowDescriptor("popup") { IsVisible = new DMFPropertyBool(false) });
+        var input = new ControlInput(new ControlDescriptorInput { Id = new DMFPropertyString("input") }, window);
+        var field = input.CommandTextBox!;
+        var before = new LineEdit();
+        uiManager.RootControl.AddChild(before);
+        try {
+            before.GrabKeyboardFocus();
+            input.SetProperty("focus", "true"); // The window hasn't been created yet
+            Assert.That(uiManager.KeyboardFocused, Is.SameAs(before));
+
+            root.AddChild(input.UIElement);
+            input.SetProperty("focus", "true"); // The window exists but is hidden
+            Assert.That(uiManager.KeyboardFocused, Is.SameAs(before));
+
+            popup.IsVisible = true;
+            _isFocused = inFront;
+            field.WaitForTyping();
+            input.SetProperty("focus", "true");
+            if (!inFront) {
+                Assert.That(uiManager.KeyboardFocused, Is.Null);
+                Assert.That(field.IsWaiting, Is.True);
+                _isFocused = true;
+                ChangeFocus(popup, true);
+            }
+
+            Assert.That(uiManager.KeyboardFocused, Is.SameAs(field));
+            Assert.That(field.IsWaiting, Is.False);
+        } finally {
+            before.Orphan();
+            uiManager.DestroyWindowRoot(popup);
+        }
+    }
+
     /// <summary>
     /// A control's focus=true brings its window to the front, and no control that had the keyboard there before gets it back
     /// </summary>
@@ -219,6 +258,7 @@ public sealed class MainWindowFocusTests : ContentUnitTest {
         var uiManager = IoCManager.Resolve<IUserInterfaceManager>();
         var realClyde = IoCManager.Resolve<IClyde>();
         var mainWindow = new Mock<IClydeWindow>();
+        mainWindow.SetupGet(mock => mock.IsVisible).Returns(true);
         mainWindow.SetupGet(mock => mock.Id).Returns(new WindowId(_lastId++));
         mainWindow.SetupGet(mock => mock.RenderTarget.Size).Returns(new Vector2i(1000, 1000));
         mainWindow.SetupGet(mock => mock.ContentScale).Returns(Vector2.One);
@@ -279,6 +319,7 @@ public sealed class MainWindowFocusTests : ContentUnitTest {
         var uiManager = IoCManager.Resolve<IUserInterfaceManager>();
         var realClyde = IoCManager.Resolve<IClyde>();
         var mainWindow = new Mock<IClydeWindow>();
+        mainWindow.SetupGet(mock => mock.IsVisible).Returns(true);
         mainWindow.SetupGet(mock => mock.Id).Returns(new WindowId(_lastId++));
         mainWindow.SetupGet(mock => mock.RenderTarget.Size).Returns(new Vector2i(1000, 1000));
         mainWindow.SetupGet(mock => mock.ContentScale).Returns(Vector2.One);

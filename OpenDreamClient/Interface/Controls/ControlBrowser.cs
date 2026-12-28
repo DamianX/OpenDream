@@ -145,7 +145,7 @@ internal sealed partial class ControlBrowser : InterfaceControl {
     /// tell, as the window's own focus changes on another thread first.
     /// </summary>
     private void OnWindowFocused(WindowFocusedEventArgs args) {
-        if (!args.Focused || _isShutDown || args.Window != _webView.Root?.Window)
+        if (!args.Focused || _isShutDown || args.Window != _webView.Root?.Window || !args.Window.IsVisible)
             return;
 
         // As in BYOND, the page in front gets every key without being clicked first, even if it has no use for them.

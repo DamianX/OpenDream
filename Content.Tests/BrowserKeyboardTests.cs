@@ -89,6 +89,32 @@ public sealed class BrowserKeyboardTests : ContentUnitTest {
         Assert.That(_uiManager.KeyboardFocused, Is.Null);
     }
 
+    [Test]
+    public void ExplicitFocusSkipsHiddenPage([Values] bool inFront) {
+        _isInFront = inFront;
+        _browser.UIElement.Visible = false;
+        var field = new LineEdit();
+        var root = inFront ? _uiManager.GetWindowRoot(_window)! : _uiManager.RootControl;
+        root.AddChild(field);
+        field.GrabKeyboardFocus();
+
+        try {
+            _browser.SetProperty("focus", "true");
+            Assert.That(_uiManager.KeyboardFocused, Is.SameAs(field));
+        } finally {
+            field.Orphan();
+        }
+    }
+
+    [Test]
+    public void PageHiddenBeforeItsWindowGetsFocusTakesNothing() {
+        _browser.SetProperty("focus", "true");
+        Mock.Get(_window).SetupGet(window => window.IsVisible).Returns(false);
+        ChangeFocus(true);
+
+        Assert.That(_uiManager.KeyboardFocused, Is.Null);
+    }
+
     /// <summary>
     /// The map's focus=true gives the keys back to the macros while the window is still in front
     /// </summary>

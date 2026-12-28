@@ -1,4 +1,5 @@
 using System.Linq;
+using OpenDreamClient.Interface.Controls;
 using Robust.Client.Graphics;
 using Robust.Client.UserInterface;
 using Robust.Client.UserInterface.Controls;
@@ -102,15 +103,14 @@ internal sealed partial class MainWindowFocus {
     /// <param name="control">The control</param>
     /// <param name="typing">What in it gets the keyboard, or null if the keys go to the macros</param>
     public void GiveKeyboard(Control control, Control? typing) {
-        var window = control.Root?.Window;
-        var isMain = window == _clyde.MainWindow;
-        if (!isMain && window is { IsVisible: false })
+        if (!control.VisibleInTree || control.Root?.Window is not { IsVisible: true } window)
             return;
 
+        var isMain = window == _clyde.MainWindow;
         _uiManager.ReleaseKeyboardFocus();
         _afterShown = _beingShown != null && _beingShown != window ? (control, typing) : null;
-        if (window == null || (isMain ? _mainHasFocus : window.IsFocused)) {
-            typing?.GrabKeyboardFocus();
+        if (isMain ? _mainHasFocus : window.IsFocused) {
+            FocusControl(typing);
             return;
         }
 
@@ -132,6 +132,13 @@ internal sealed partial class MainWindowFocus {
             window.IsVisible = false;
             window.IsVisible = true;
         }
+    }
+
+    private static void FocusControl(Control? typing) {
+        if (typing is InputLineEdit input)
+            input.StartTyping();
+        else
+            typing?.GrabKeyboardFocus();
     }
 
     /// <summary>
@@ -215,8 +222,8 @@ internal sealed partial class MainWindowFocus {
             _macrosGetKeysIn = null;
 
             // If it's another window, the player or the window manager went there instead
-            if (_typing is { VisibleInTree: true } typing && typing.Root?.Window == args.Window)
-                typing.GrabKeyboardFocus();
+            if (_typing is { VisibleInTree: true } typing && typing.Root?.Window == args.Window && args.Window.IsVisible)
+                FocusControl(typing);
             _typing = null;
         }
 
