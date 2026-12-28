@@ -267,6 +267,10 @@ internal sealed partial class MainWindowFocus {
         if (_macrosGetKeysIn == window)
             _macrosGetKeysIn = null;
 
+        // A window that was just shown is already in front of this one, as far as Windows is concerned
+        if (Opening is { IsDisposed: false, IsVisible: true })
+            return;
+
         // Not if the player is in another program: that one has to stay in front
         if (window is { IsVisible: true, IsFocused: true } && _steppingWindow?.ClydeWindow is { } steppingWindow) {
             steppingWindow.Title = _clyde.MainWindow.Title; // Screen readers may say it
@@ -289,7 +293,7 @@ internal sealed partial class MainWindowFocus {
         // If several windows were shown at once, each has the focus for a moment. That mustn't cancel what the game requested
         // after showing the last of them, which has yet to get it.
         var opening = Opening;
-        var isRequested = _afterShown != null || _typing != null || _macrosGetKeysIn != null;
+        var isRequested = _afterShown != null || _typing != null || _macrosGetKeysIn != null || _shownWith != null;
         var isBeforeOpening = args.Focused && isRequested && args.Window != opening && opening is { IsDisposed: false, IsVisible: true };
 
         var afterShown = args.Focused && args.Window == opening ? _afterShown : null;

@@ -88,6 +88,27 @@ public sealed class MainWindowFocusTests : ContentUnitTest {
         Assert.That(_steps, Is.EqualTo(new[] { "show step", "close popup", "hide step" }));
     }
 
+    /// <summary>
+    /// The new window is in front already, but the engine doesn't know yet that the old one has lost the focus
+    /// </summary>
+    [Test]
+    public void PopupThatReplacesAnotherKeepsTheFocus([Values] bool hide) {
+        _isFocused = true;
+        var popup = OpenPopup();
+        var next = CreateMock("next").Object;
+        var focus = IoCManager.Resolve<MainWindowFocus>();
+        focus.Show(next);
+        _steps.Clear();
+
+        if (hide)
+            popup.SetProperty("is-visible", "false");
+        else
+            popup.CloseChildWindow();
+
+        Assert.That(_steps, Is.EqualTo(new[] { hide ? "hide popup" : "close popup" }));
+        focus.WasShown(null);
+    }
+
     [Test]
     public void HiddenPopupGivesTheFocusToTheMainWindow() {
         _isFocused = true;

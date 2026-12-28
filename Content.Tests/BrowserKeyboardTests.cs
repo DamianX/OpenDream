@@ -382,7 +382,7 @@ public sealed class BrowserKeyboardTests : ContentUnitTest {
     /// </summary>
     [Test]
     public void PromptOpenedAlongWithARequestCanBeTypedIn(
-        [Values("map, prompt", "field, prompt", "popup, its field, prompt", "popup, prompt, its field", "prompt, field")] string order) {
+        [Values("map, prompt", "field, prompt", "popup, its field, prompt", "popup, prompt, its field", "prompt, field", "map, popup, prompt")] string order) {
         WithMainWindowBehind((focus, main, field, map) => {
             var popupField = new LineEdit();
             _uiManager.GetWindowRoot(_window)!.AddChild(popupField);
@@ -405,7 +405,12 @@ public sealed class BrowserKeyboardTests : ContentUnitTest {
             }
 
             Assert.That(promptField?.Root?.Window, Is.SameAs(host.ClydeWindow));
-            if (order.StartsWith("popup")) {
+            if (order == "map, popup, prompt") {
+                ChangeFocus(true, main);
+                ChangeFocus(false, main);
+                ChangeFocus(true);
+                ChangeFocus(false);
+            } else if (order.StartsWith("popup")) {
                 ChangeFocus(false, main);
                 ChangeFocus(true);
                 ChangeFocus(false);
