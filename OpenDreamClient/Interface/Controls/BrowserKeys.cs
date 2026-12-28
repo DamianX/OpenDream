@@ -158,7 +158,11 @@ internal static class BrowserKeys {
         "});" +
         "function listen(e) {" +
             "if (!e.isTrusted) return;" +
-            "var code = keyCode.call(e), name = next, sign = escaped !== null && e.timeStamp - escaped < 50 && e.type === 'keyup' && signs[code];" +
+            "var code = keyCode.call(e), name = next, sign = signs[code];" +
+            // A mouse button or Numpad Enter can also send a nameless release just before a real one.
+            // Tell never uses a key that's down, so a release matching a press belongs to the page.
+            "var isSign = sign && !sign.down && e.type === 'keyup' && escaped !== null && e.timeStamp - escaped < 50;" +
+            "if (sign) sign.down = e.type === 'keydown';" +
             "next = escaped = null;" +
             "if (name && code !== (name[2] ? name[1] : 0)) name = null;" +
             "if (name) named.set(e, name);" +
@@ -166,12 +170,16 @@ internal static class BrowserKeys {
             "else if (code === 18 && !name) alt = e.type === 'keydown';" +
             "mark(e);" +
             "if (name) return;" +
-            "if (sign) next = sign;" +
+            "if (isSign) next = sign;" +
             // Without a name, it's from a mouse button, or the numpad's Enter that a page also gets as the main one
             "else if (code) return;" +
             "else if (e.type === 'keyup') escaped = e.timeStamp;" +
             "e.preventDefault(); e.stopImmediatePropagation();" +
         "}" +
+        "window.addEventListener('opendream-unfocus', function () {" +
+            "for (var code in signs) signs[code].down = false;" +
+            "next = escaped = null;" +
+        "});" +
         "window.addEventListener('keydown', listen, true); window.addEventListener('keyup', listen, true);" +
         "window.addEventListener('keypress', mark, true);" +
         "})();</script>";
