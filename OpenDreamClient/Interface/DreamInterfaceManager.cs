@@ -630,29 +630,24 @@ internal sealed partial class DreamInterfaceManager : IDreamInterfaceManager {
             string innerResult = WinGet(innerControlId, inner);
             hadWinget = true;
             result = result.Substring(0, startPos) + innerResult + result.Substring(endPos+2);
-            startPos = result.IndexOf("[[", StringComparison.Ordinal);
+            // Continue after the filled in text, as it could contain [[ itself
+            startPos = result.IndexOf("[[", startPos + innerResult.Length, StringComparison.Ordinal);
         }
 
         return result;
     }
 
     public void WinSet(string? controlId, string winsetParams) {
-        // The server runs these through list2params first
-        var winsets = ParamsHelpers.EnumerateParams2List(winsetParams);
+        var winsets = new DMFWinSetParser(winsetParams, hasConditions: string.IsNullOrEmpty(controlId)).Parse();
 
         if (string.IsNullOrEmpty(controlId)) {
-            var parsedWinsets = winsets.ToDictionary(
-                winset => winset.Key,
-                winset => DMFParser.GlobalWinSet(winset.Key, winset.Value as string ?? "", _serializationManager)
-            );
-
             // id=abc overrides the elements of other winsets without an element
-            string? elementOverride = parsedWinsets.GetValueOrDefault("id")?.Value;
+            string? elementOverride = winsets.Find(winset => winset is { Element: null, Attribute: "id" })?.Value;
 
-            foreach (var (winsetKey, parsed) in parsedWinsets) {
-                if (winsetKey is "id" || parsed is null) { // "id" is used to set the target, not an actual winset
+            foreach (DMFWinSet parsed in winsets) {
+                if (parsed is { Element: null, Attribute: "id" }) { // "id" is used to set the target, not an actual winset
                     continue;
-                } else if (winsetKey is "command" ) {
+                } else if (parsed is { Element: null, Attribute: "command" }) {
                     RunCommand(HandleEmbeddedWinget(controlId, parsed.Value, out _));
                     continue;
                 }
@@ -660,7 +655,7 @@ internal sealed partial class DreamInterfaceManager : IDreamInterfaceManager {
                 string? elementId = parsed.Element ?? elementOverride;
 
                 if (elementId == null) {
-                    _sawmill.Error($"Invalid global winset \"{winsetKey}={parsed.Value}\"");
+                    _sawmill.Error($"Invalid global winset \"{parsed.Attribute}={parsed.Value}\"");
                 } else {
                     if(parsed.TrueStatements is not null) {
                         InterfaceElement? conditionalElement = FindElementWithId(elementId);
@@ -701,9 +696,10 @@ internal sealed partial class DreamInterfaceManager : IDreamInterfaceManager {
             }
         } else {
             InterfaceElement? element = FindElementWithId(controlId);
-            var attributes = winsets
-                .Select(pair => (pair.Key, pair.Value as string ?? string.Empty))
-                .ToDictionary();
+            var attributes = new Dictionary<string, string>();
+            foreach (DMFWinSet winset in winsets)
+                if (winset.Element is null)
+                    attributes[winset.Attribute] = winset.Value;
 
             if (element == null && attributes.TryGetValue("parent", out var parentId)) {
                 var parent = FindElementWithId(parentId);

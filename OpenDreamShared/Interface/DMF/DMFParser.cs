@@ -1,7 +1,6 @@
 ﻿using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using OpenDreamShared.Interface.Descriptors;
-using Robust.Shared.Log;
 using Robust.Shared.Serialization.Manager;
 using Robust.Shared.Serialization.Markdown.Mapping;
 using Token = OpenDreamShared.Interface.DMF.DMFLexer.Token;
@@ -10,8 +9,6 @@ using TokenType = OpenDreamShared.Interface.DMF.DMFLexer.TokenType;
 namespace OpenDreamShared.Interface.DMF;
 
 public sealed class DMFParser(DMFLexer lexer, ISerializationManager serializationManager) {
-    private static readonly ISawmill Sawmill = Logger.GetSawmill("opendream.dmf");
-
     public readonly List<string> Errors = new();
 
     private readonly TokenType[] _attributeTokenTypes = {
@@ -23,22 +20,6 @@ public sealed class DMFParser(DMFLexer lexer, ISerializationManager serializatio
     private Token _currentToken = lexer.NextToken();
     private bool _errorMode;
     private readonly Queue<Token> _tokenQueue = new();
-
-    /// <summary>
-    /// Parse the command used in a global winset()
-    /// </summary>
-    public static DMFWinSet? GlobalWinSet(string key, string value, ISerializationManager serializer) {
-        var lexer = new DMFLexer($"{key}={value}");
-        var parser = new DMFParser(lexer, serializer);
-
-        parser.TryGetAttribute(out var winset);
-
-        foreach (string error in parser.Errors) {
-            Sawmill.Error(error);
-        }
-
-        return winset;
-    }
 
     public InterfaceDescriptor Interface() {
         List<WindowDescriptor> windowDescriptors = new();
@@ -231,22 +212,6 @@ public sealed class DMFParser(DMFLexer lexer, ISerializationManager serializatio
                     valueText = "";
                 else
                     Error($"Invalid attribute value ({valueText})");
-            else if (Check(TokenType.Ternary)) {
-                List<DMFWinSet> trueStatements = new();
-                List<DMFWinSet> falseStatements = new();
-                while(TryGetAttribute(out var statement)){
-                    trueStatements.Add(statement);
-                }
-
-                if(Check(TokenType.Colon)){ //not all ternarys have an else
-                    while(TryGetAttribute(out var statement)){
-                        falseStatements.Add(statement);
-                    }
-                }
-
-                winSet = new DMFWinSet(element, attributeToken.Text, valueText, trueStatements, falseStatements);
-                return true;
-            }
 
             Newline();
             winSet = new DMFWinSet(element, attributeToken.Text, valueText);
