@@ -1,5 +1,6 @@
 ﻿using System.IO;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Globalization;
 using OpenDreamShared.Network.Messages;
 using OpenDreamClient.Interface.Controls;
@@ -637,6 +638,9 @@ internal sealed partial class DreamInterfaceManager : IDreamInterfaceManager {
     }
 
     public void WinSet(string? controlId, string winsetParams) {
+        if (!string.IsNullOrEmpty(controlId))
+            winsetParams = TrimQuotes(winsetParams);
+
         // The server runs these through list2params first
         var winsets = ParamsHelpers.EnumerateParams2List(winsetParams);
 
@@ -726,6 +730,15 @@ internal sealed partial class DreamInterfaceManager : IDreamInterfaceManager {
                 _sawmill.Error($"Invalid element \"{controlId}\"");
             }
         }
+    }
+
+    /// <summary>
+    /// Removes the quotes around the values of a winset(). Encoded quotes are part of the value, so this comes before decoding.
+    /// </summary>
+    private static string TrimQuotes(string winsetParams) {
+        // TODO: More comprehensive escape codes
+        return Regex.Replace(winsetParams, "((?:^|[;&])[^=;&]*=)\"([^;&]*)\"(?=[;&]|$)",
+            match => match.Groups[1].Value + match.Groups[2].Value.Replace("\\\"", "\""));
     }
 
     public string WinGet(string controlId, string queryValue, bool forceJson = false, bool forceSnowflake = false) {
